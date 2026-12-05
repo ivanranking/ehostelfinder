@@ -1,6 +1,12 @@
 from django import forms
 from django.contrib import admin
+from django.contrib import messages
+from django.db import transaction
+from django.utils import timezone
+import logging
 from .models import User, Profile, Hostel, HostelImage, HostelFacility, Room, RoomImage, Booking, Payment, Review, Favorite, Notification, Message, ContactMessage, EmailConfirmation
+
+logger = logging.getLogger(__name__)
 
 
 class HostelAdminForm(forms.ModelForm):
@@ -12,7 +18,12 @@ class HostelAdminForm(forms.ModelForm):
 
     class Meta:
         model = Hostel
-        fields = ['name', 'description', 'address', 'city', 'university', 'accommodation', 'rating', 'amenities', 'image_url']
+        fields = [
+            'name', 'description', 'address', 'city', 'university', 'accommodation',
+            'rating', 'amenities', 'image_url', 'mtn_merchant_code',
+            'airtel_merchant_code', 'payout_bank_name', 'payout_bank_account_name',
+            'payout_bank_account_number', 'payout_bank_branch',
+        ]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -54,7 +65,13 @@ class ProfileAdmin(admin.ModelAdmin):
 @admin.register(Hostel)
 class HostelAdmin(admin.ModelAdmin):
     form = HostelAdminForm
-    fields = ['name', 'description', 'address', 'city', 'university', 'accommodation', 'single_price', 'double_price', 'triple_price', 'quadruple_price', 'rating', 'amenities', 'image_url']
+    fields = [
+        'name', 'description', 'address', 'city', 'university', 'accommodation',
+        'single_price', 'double_price', 'triple_price', 'quadruple_price',
+        'rating', 'amenities', 'image_url', 'mtn_merchant_code',
+        'airtel_merchant_code', 'payout_bank_name', 'payout_bank_account_name',
+        'payout_bank_account_number', 'payout_bank_branch',
+    ]
     list_display = ['name', 'city', 'country', 'university', 'price', 'rating', 'available']
     list_filter = ['city', 'country', 'university', 'available']
     search_fields = ['name', 'address', 'city', 'university']
@@ -77,9 +94,137 @@ class BookingAdmin(admin.ModelAdmin):
 
 @admin.register(Payment)
 class PaymentAdmin(admin.ModelAdmin):
-    list_display = ['booking', 'amount', 'payment_method', 'payment_status', 'paid_at']
-    list_filter = ['payment_method', 'payment_status']
-    search_fields = ['booking__booking_reference', 'transaction_reference']
+    list_display = [
+        'booking_reference', 'hostel_name', 'customer_email', 'room_number',
+        'payment_method', 'amount', 'transaction_reference', 'payment_status',
+        'created_at', 'paid_at',
+    ]
+    list_filter = ['payment_method', 'payment_status', 'created_at']
+    search_fields = [
+        'booking__booking_reference', 'booking__hostel__name',
+        'booking__customer__email', 'transaction_reference',
+    ]
+    readonly_fields = [field.name for field in Payment._meta.fields]
+    actions = [
+        'verify_hostel_payment_reports',
+        'reject_hostel_payment_reports',
+        'resend_verified_payment_receipts',
+    ]
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related(
+            'booking__hostel', 'booking__customer', 'booking__room'
+        )
+
+    @admin.display(description='Booking', ordering='booking__booking_reference')
+    def booking_reference(self, obj):
+        return obj.booking.booking_reference
+
+    @admin.display(description='Hostel', ordering='booking__hostel__name')
+    def hostel_name(self, obj):
+        return obj.booking.hostel.name
+
+    @admin.display(description='Customer', ordering='booking__customer__email')
+    def customer_email(self, obj):
+        return obj.booking.customer.email
+
+    @admin.display(description='Room', ordering='booking__room__room_number')
+    def room_number(self, obj):
+        return obj.booking.room.room_number
+
+    @admin.action(description='Verify selected hostel payment reports and send receipts')
+    def verify_hostel_payment_reports(self, request, queryset):
+        verified_count = 0
+        skipped_count = 0
+        receipt_error_count = 0
+        for payment_id in queryset.values_list('id', flat=True):
+            with transaction.atomic():
+                payment = Payment.objects.select_for_update().select_related('booking').get(pk=payment_id)
+                if payment.payment_status != 'Pending' or payment.payment_method not in (
+                    'MTN MoMo', 'Airtel Money', 'Bank Transfer'
+                ):
+                    skipped_count += 1
+                    continue
+
+                booking = payment.booking
+                if booking.payment_status == 'Paid' or booking.booking_status not in ('Pending', 'Confirmed'):
+                    skipped_count += 1
+                    continue
+
+                booking = Booking.objects.select_for_update().get(pk=booking.pk)
+                payment.payment_status = 'Paid'
+                payment.paid_at = timezone.now()
+                payment.save(update_fields=['payment_status', 'paid_at'])
+                booking.payment_status = 'Paid'
+                if booking.booking_status == 'Pending':
+                    booking.booking_status = 'Confirmed'
+                booking.save(update_fields=['payment_status', 'booking_status'])
+
+            from .email_utils import send_booking_receipt
+            try:
+                send_booking_receipt(booking, request)
+            except Exception:
+                logger.exception(
+                    "Could not send verified payment receipt for %s",
+                    booking.booking_reference,
+                )
+                receipt_error_count += 1
+            verified_count += 1
+
+        if verified_count:
+            self.message_user(request, f'{verified_count} payment report(s) verified.', messages.SUCCESS)
+        if receipt_error_count:
+            self.message_user(
+                request,
+                f'{receipt_error_count} receipt email(s) failed. Check email settings/logs, then use the resend action.',
+                messages.ERROR,
+            )
+        if skipped_count:
+            self.message_user(request, f'{skipped_count} payment report(s) were skipped.', messages.WARNING)
+
+    @admin.action(description='Resend receipts for verified payments')
+    def resend_verified_payment_receipts(self, request, queryset):
+        from .email_utils import send_booking_receipt
+
+        sent_count = 0
+        failed_count = 0
+        payments = queryset.filter(payment_status='Paid').select_related(
+            'booking__hostel', 'booking__customer', 'booking__room'
+        )
+        for payment in payments:
+            try:
+                send_booking_receipt(payment.booking, request)
+                sent_count += 1
+            except Exception:
+                logger.exception(
+                    "Could not resend payment receipt for %s",
+                    payment.booking.booking_reference,
+                )
+                failed_count += 1
+        if sent_count:
+            self.message_user(request, f'{sent_count} payment receipt(s) sent.', messages.SUCCESS)
+        if failed_count:
+            self.message_user(request, f'{failed_count} receipt email(s) failed; check email settings/logs.', messages.ERROR)
+        if not sent_count and not failed_count:
+            self.message_user(request, 'Select one or more verified payments.', messages.INFO)
+
+    @admin.action(description='Reject selected hostel payment reports')
+    def reject_hostel_payment_reports(self, request, queryset):
+        rejected_count = queryset.filter(
+            payment_status='Pending',
+            payment_method__in=('MTN MoMo', 'Airtel Money', 'Bank Transfer'),
+        ).update(payment_status='Failed')
+        self.message_user(
+            request,
+            f'{rejected_count} payment report(s) rejected.' if rejected_count else 'No pending hostel payment reports were selected.',
+            messages.WARNING if rejected_count else messages.INFO,
+        )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(Review)

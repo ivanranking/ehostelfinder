@@ -2,9 +2,11 @@ from django.test import TestCase, Client, override_settings
 from django.urls import reverse
 from django.contrib.auth import get_user_model
 from django.core import mail
-from .models import Hostel, Booking, Message, RoommateRequest, ChatRoom, ChatMessage, Room, Profile, HostelImage
+from unittest.mock import patch
+from .models import Hostel, Booking, Message, RoommateRequest, ChatRoom, ChatMessage, Room, Profile, HostelImage, Payment
 import json
 import uuid
+from decimal import Decimal
 
 User = get_user_model()
 
@@ -117,14 +119,36 @@ class HostelDetailViewTests(BaseTestCase):
     """Tests for the hostel detail page"""
     
     def test_hostel_detail_page_loads(self):
+        self.client.force_login(self.user)
         response = self.client.get(reverse('hostel_detail', args=[self.hostel.id]))
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, 'hostel_detail.html')
+        self.assertContains(response, 'id="bookNowBtn"')
+        self.assertContains(response, "window.location.href = '/my-bookings/?pay=' + result.id")
     
     def test_hostel_detail_displays_info(self):
         response = self.client.get(reverse('hostel_detail', args=[self.hostel.id]))
         self.assertContains(response, 'Test Hostel')
         self.assertContains(response, 'A test hostel for testing purposes')
+
+    def test_hostel_detail_groups_rooms_without_a_floor_under_floor_one(self):
+        Room.objects.create(
+            hostel=self.hostel,
+            room_number='101',
+            room_name='Single Room',
+            room_type='Single',
+            capacity=1,
+            price_per_semester=Decimal('250000.00'),
+            floor=None,
+        )
+
+        response = self.client.get(reverse('hostel_detail', args=[self.hostel.id]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Floors with Rooms')
+        self.assertContains(response, 'Floor 1')
+        self.assertContains(response, '101')
+        self.assertNotContains(response, 'No room/floor data available for this hostel.')
 
     def test_hostel_detail_displays_accommodation_policy(self):
         self.hostel.accommodation = 'male_only'
@@ -190,9 +214,17 @@ class MyBookingsViewTests(BaseTestCase):
 
     def test_my_bookings_page_loads_without_error(self):
         self.client.force_login(self.user)
+        room = Room.objects.create(
+            hostel=self.hostel,
+            room_number='TEST-BOOKING',
+            room_name='Test Booking Room',
+            room_type='Single',
+            capacity=1,
+            price_per_semester=60000,
+        )
         Booking.objects.create(
             hostel=self.hostel,
-            room=self.hostel.rooms.first() if hasattr(self.hostel, 'rooms') else None,
+            room=room,
             customer=self.user,
             check_in='2026-07-10',
             check_out='2026-07-12',
@@ -277,6 +309,432 @@ class PaymentReceiptTests(BaseTestCase):
         self.assertEqual(booking.payment_status, 'Pending')
         self.assertFalse(booking.payments.exists())
 
+    def test_customer_submits_direct_merchant_payment_for_admin_review(self):
+        self.hostel.mtn_merchant_code = 'MTN-12345'
+        self.hostel.save(update_fields=['mtn_merchant_code'])
+        room = Room.objects.create(
+            hostel=self.hostel,
+            room_number='103',
+            room_name='Single Room',
+            room_type='Single',
+            capacity=1,
+            price_per_semester=250000,
+        )
+        booking = Booking.objects.create(
+            hostel=self.hostel,
+            room=room,
+            customer=self.user,
+            check_in='2026-07-10',
+            check_out='2026-07-12',
+            students=1,
+            semesters=2,
+            total_price=500000,
+            booking_reference='BK-MTN-001',
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.post(reverse('api_hostel_payment_report'), json.dumps({
+            'booking_id': str(booking.id),
+            'payment_method': 'MTN MoMo',
+            'transaction_reference': 'MTN-RECEIPT-001',
+        }), content_type='application/json')
+
+        self.assertEqual(response.status_code, 201)
+        payment = booking.payments.get()
+        self.assertEqual(payment.amount, booking.total_price)
+        self.assertEqual(payment.payment_method, 'MTN MoMo')
+        self.assertEqual(payment.transaction_reference, 'MTN-RECEIPT-001')
+        self.assertEqual(payment.payment_status, 'Pending')
+        booking.refresh_from_db()
+        self.assertEqual(booking.payment_status, 'Pending')
+
+    @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+    def test_admin_verification_confirms_payment_and_emails_detailed_receipt(self):
+        from django.urls import reverse
+
+        room = Room.objects.create(
+            hostel=self.hostel,
+            room_number='104',
+            room_name='Double Room',
+            room_type='Double',
+            capacity=2,
+            price_per_semester=300000,
+        )
+        booking = Booking.objects.create(
+            hostel=self.hostel,
+            room=room,
+            customer=self.user,
+            check_in='2026-07-10',
+            check_out='2026-07-12',
+            students=1,
+            semesters=2,
+            total_price=600000,
+            booking_reference='BK-RECEIPT-001',
+        )
+        payment = Payment.objects.create(
+            booking=booking,
+            amount=booking.total_price,
+            payment_method='Airtel Money',
+            transaction_reference='AIRTEL-RECEIPT-001',
+        )
+        admin_user = User.objects.create_superuser(
+            email='payments-admin@example.com',
+            first_name='Payments',
+            last_name='Admin',
+            password='StrongPass123',
+        )
+        self.client.force_login(admin_user)
+
+        response = self.client.post(reverse('admin:hostels_payment_changelist'), {
+            'action': 'verify_hostel_payment_reports',
+            '_selected_action': [str(payment.id)],
+        })
+
+        self.assertEqual(response.status_code, 302)
+        payment.refresh_from_db()
+        booking.refresh_from_db()
+        self.assertEqual(payment.payment_status, 'Paid')
+        self.assertIsNotNone(payment.paid_at)
+        self.assertEqual(booking.payment_status, 'Paid')
+        self.assertEqual(booking.booking_status, 'Confirmed')
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn('Payment Receipt', mail.outbox[0].subject)
+        self.assertIn('AIRTEL-RECEIPT-001', mail.outbox[0].body)
+        self.assertIn('Double Room', mail.outbox[0].body)
+        self.assertIn('UGX 600000', mail.outbox[0].body)
+        self.assertIn('2026', mail.outbox[0].body)
+        self.assertEqual(mail.outbox[0].to, [self.user.email])
+
+
+class UserProfileTests(BaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.user)
+
+    def test_profile_is_prefilled_from_registration_details(self):
+        self.profile.phone = '+256700123456'
+        self.profile.save(update_fields=['phone'])
+
+        response = self.client.get(reverse('profile'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'value="Test"')
+        self.assertContains(response, 'value="User"')
+        self.assertContains(response, 'value="testuser@example.com"')
+        self.assertContains(response, 'value="+256700123456"')
+
+    def test_profile_prefills_details_after_registration_and_login(self):
+        registration = self.client.post(reverse('signup'), {
+            'email': 'newprofile@example.com',
+            'first_name': 'New',
+            'last_name': 'Student',
+            'phone': '+256799900000',
+            'password': 'StrongPass123',
+            'confirm_password': 'StrongPass123',
+            'terms': 'on',
+        })
+        self.assertRedirects(registration, reverse('login'))
+        self.assertTrue(
+            self.client.login(email='newprofile@example.com', password='StrongPass123')
+        )
+
+        response = self.client.get(reverse('profile'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'value="New"')
+        self.assertContains(response, 'value="Student"')
+        self.assertContains(response, 'value="newprofile@example.com"')
+        self.assertContains(response, 'value="+256799900000"')
+
+    def test_profile_update_saves_user_and_profile_fields(self):
+        response = self.client.post(reverse('profile'), {
+            'first_name': 'Updated',
+            'last_name': 'Name',
+            'email': 'updated@example.com',
+            'phone': '+256711111111',
+            'profile_photo': '',
+        })
+
+        self.assertRedirects(response, reverse('profile'))
+        self.user.refresh_from_db()
+        self.profile.refresh_from_db()
+        self.assertEqual(self.user.first_name, 'Updated')
+        self.assertEqual(self.user.last_name, 'Name')
+        self.assertEqual(self.user.email, 'updated@example.com')
+        self.assertEqual(self.profile.full_name, 'Updated Name')
+        self.assertEqual(self.profile.email, 'updated@example.com')
+        self.assertEqual(self.profile.phone, '+256711111111')
+
+    def test_profile_rejects_an_email_used_by_another_account(self):
+        User.objects.create(
+            id=str(uuid.uuid4()),
+            email='taken@example.com',
+            first_name='Taken',
+            last_name='Email',
+        )
+
+        response = self.client.post(reverse('profile'), {
+            'first_name': 'Test',
+            'last_name': 'User',
+            'email': 'taken@example.com',
+            'phone': '',
+            'profile_photo': '',
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'An account with this email address already exists.')
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.email, 'testuser@example.com')
+
+
+class FlutterwaveCheckoutTests(BaseTestCase):
+    def create_booking(self):
+        room = Room.objects.create(
+            hostel=self.hostel,
+            room_number='201',
+            room_name='Single Room',
+            room_type='Single',
+            capacity=1,
+            price_per_semester=250000,
+        )
+        return Booking.objects.create(
+            hostel=self.hostel,
+            room=room,
+            customer=self.user,
+            check_in='2026-07-10',
+            check_out='2026-07-12',
+            students=1,
+            semesters=2,
+            total_price=500000,
+            booking_reference='BK-FLW-001',
+        )
+
+    def test_checkout_creates_pending_payment_and_redirect_url(self):
+        booking = self.create_booking()
+        self.client.force_login(self.user)
+
+        with patch(
+            'hostels.flutterwave_service.create_checkout',
+            return_value={'checkout_url': 'https://checkout.flutterwave.com/test'},
+        ) as create_checkout:
+            response = self.client.post(
+                reverse('flutterwave_checkout'),
+                json.dumps({'booking_id': str(booking.id)}),
+                content_type='application/json',
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            json.loads(response.content)['checkout_url'],
+            'https://checkout.flutterwave.com/test',
+        )
+        payment = booking.payments.get()
+        self.assertEqual(payment.payment_status, 'Pending')
+        self.assertEqual(payment.amount, booking.total_price)
+        self.assertEqual(payment.flutterwave_method, 'hosted_checkout')
+        self.assertEqual(payment.transaction_reference[:4], 'FLW-')
+        create_checkout.assert_called_once()
+
+    def test_booking_page_offers_hostel_payment_reports_without_card_fields(self):
+        self.create_booking()
+        self.hostel.mtn_merchant_code = 'MTN-TEST-001'
+        self.hostel.airtel_merchant_code = 'AIRTEL-TEST-001'
+        self.hostel.save(update_fields=['mtn_merchant_code', 'airtel_merchant_code'])
+        self.hostel.refresh_from_db()
+        self.assertEqual(self.hostel.mtn_merchant_code, 'MTN-TEST-001')
+        self.client.force_login(self.user)
+
+        response = self.client.get(reverse('my_bookings'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['bookings'][0].hostel.mtn_merchant_code, 'MTN-TEST-001')
+        self.assertContains(response, r'MTN\u002DTEST\u002D001')
+        self.assertContains(response, r'AIRTEL\u002DTEST\u002D001')
+        self.assertContains(response, 'submitHostelPaymentReport()')
+        self.assertContains(response, '/api/payments/hostel-report/')
+        self.assertNotContains(response, 'Card or Mobile Money')
+        self.assertNotContains(response, 'card-number')
+        self.assertNotContains(response, 'payment_details')
+
+    def test_verified_flutterwave_payment_updates_booking_and_is_idempotent(self):
+        booking = self.create_booking()
+        payment = booking.payments.create(
+            amount=booking.total_price,
+            payment_method='Mobile Money',
+            transaction_reference='FLW-TEST-1',
+            flutterwave_method='hosted_checkout',
+        )
+        self.client.force_login(self.user)
+        verified = {
+            'id': 12345,
+            'status': 'successful',
+            'tx_ref': payment.transaction_reference,
+            'amount': '500000',
+            'currency': 'UGX',
+            'flw_ref': 'FLW-REF-123',
+        }
+
+        with patch('hostels.flutterwave_service.verify_transaction', return_value=verified), \
+             patch('hostels.views.send_booking_receipt'):
+            response = self.client.post(
+                reverse('api_verify_payment'),
+                json.dumps({'transaction_id': '12345', 'tx_ref': payment.transaction_reference}),
+                content_type='application/json',
+            )
+            duplicate_response = self.client.post(
+                reverse('api_verify_payment'),
+                json.dumps({'transaction_id': '12345', 'tx_ref': payment.transaction_reference}),
+                content_type='application/json',
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(json.loads(response.content)['paid'])
+        self.assertEqual(duplicate_response.status_code, 200)
+        booking.refresh_from_db()
+        payment.refresh_from_db()
+        self.assertEqual(booking.payment_status, 'Paid')
+        self.assertEqual(payment.payment_status, 'Paid')
+        self.assertEqual(payment.flw_ref, 'FLW-REF-123')
+
+    def test_flutterwave_rejects_a_mismatched_amount(self):
+        booking = self.create_booking()
+        payment = booking.payments.create(
+            amount=booking.total_price,
+            payment_method='Mobile Money',
+            transaction_reference='FLW-TEST-2',
+            flutterwave_method='hosted_checkout',
+        )
+        self.client.force_login(self.user)
+        verified = {
+            'id': 54321,
+            'status': 'successful',
+            'tx_ref': payment.transaction_reference,
+            'amount': '1',
+            'currency': 'UGX',
+        }
+
+        with patch('hostels.flutterwave_service.verify_transaction', return_value=verified):
+            response = self.client.post(
+                reverse('api_verify_payment'),
+                json.dumps({'transaction_id': '54321', 'tx_ref': payment.transaction_reference}),
+                content_type='application/json',
+            )
+
+        self.assertEqual(response.status_code, 400)
+        booking.refresh_from_db()
+        payment.refresh_from_db()
+        self.assertEqual(booking.payment_status, 'Pending')
+        self.assertEqual(payment.payment_status, 'Pending')
+
+    def test_flutterwave_does_not_confirm_a_canceled_booking(self):
+        booking = self.create_booking()
+        booking.booking_status = 'Cancelled'
+        booking.save(update_fields=['booking_status'])
+        payment = booking.payments.create(
+            amount=booking.total_price,
+            payment_method='Mobile Money',
+            transaction_reference='FLW-TEST-CANCELED',
+            flutterwave_method='hosted_checkout',
+        )
+        self.client.force_login(self.user)
+        verified = {
+            'id': 56700,
+            'status': 'successful',
+            'tx_ref': payment.transaction_reference,
+            'amount': '500000',
+            'currency': 'UGX',
+        }
+
+        with patch('hostels.flutterwave_service.verify_transaction', return_value=verified):
+            response = self.client.post(
+                reverse('api_verify_payment'),
+                json.dumps({'transaction_id': '56700', 'tx_ref': payment.transaction_reference}),
+                content_type='application/json',
+            )
+
+        self.assertEqual(response.status_code, 400)
+        booking.refresh_from_db()
+        payment.refresh_from_db()
+        self.assertEqual(booking.payment_status, 'Pending')
+        self.assertEqual(booking.booking_status, 'Cancelled')
+        self.assertEqual(payment.payment_status, 'Pending')
+
+    @override_settings(FLW_SECRET_HASH='test-webhook-hash')
+    def test_webhook_rejects_invalid_signature(self):
+        response = self.client.post(
+            reverse('flutterwave_webhook'),
+            json.dumps({'data': {'id': 123, 'tx_ref': 'FLW-UNKNOWN'}}),
+            content_type='application/json',
+            HTTP_VERIF_HASH='incorrect',
+        )
+
+        self.assertEqual(response.status_code, 401)
+
+    @override_settings(FLW_SECRET_HASH='test-webhook-hash')
+    def test_signed_webhook_verifies_and_confirms_payment(self):
+        booking = self.create_booking()
+        payment = booking.payments.create(
+            amount=booking.total_price,
+            payment_method='Mobile Money',
+            transaction_reference='FLW-TEST-WEBHOOK',
+            flutterwave_method='hosted_checkout',
+        )
+        verified = {
+            'id': 56789,
+            'status': 'successful',
+            'tx_ref': payment.transaction_reference,
+            'amount': '500000',
+            'currency': 'UGX',
+            'flw_ref': 'FLW-REF-WEBHOOK',
+        }
+
+        with patch('hostels.flutterwave_service.verify_transaction', return_value=verified), \
+             patch('hostels.views.send_booking_receipt'):
+            response = self.client.post(
+                reverse('flutterwave_webhook'),
+                json.dumps({'data': {'id': 56789, 'tx_ref': payment.transaction_reference}}),
+                content_type='application/json',
+                HTTP_VERIF_HASH='test-webhook-hash',
+            )
+
+        self.assertEqual(response.status_code, 200)
+        booking.refresh_from_db()
+        self.assertEqual(booking.payment_status, 'Paid')
+
+
+class FlutterwaveServiceTests(TestCase):
+    @override_settings(FLW_SECRET_KEY='test-secret')
+    @patch('hostels.flutterwave_service.requests.request')
+    def test_creates_ugx_hosted_checkout_with_server_credentials(self, request):
+        from .flutterwave_service import create_checkout
+
+        response = request.return_value
+        response.json.return_value = {
+            'status': 'success',
+            'data': {'link': 'https://checkout.flutterwave.com/hosted'},
+        }
+
+        result = create_checkout(
+            amount=Decimal('500000.00'),
+            tx_ref='FLW-TEST',
+            customer_email='student@example.com',
+            customer_name='Test Student',
+            customer_phone='+256700123456',
+            redirect_url='https://example.com/payments/success/',
+            booking_reference='BK-TEST',
+        )
+
+        self.assertEqual(result['checkout_url'], 'https://checkout.flutterwave.com/hosted')
+        request.assert_called_once()
+        call = request.call_args
+        self.assertEqual(call.args[0], 'POST')
+        self.assertEqual(call.kwargs['headers']['Authorization'], 'Bearer test-secret')
+        self.assertEqual(call.kwargs['json']['currency'], 'UGX')
+        self.assertEqual(call.kwargs['json']['amount'], '500000.00')
+        self.assertEqual(call.kwargs['json']['payment_options'], 'card,mobilemoneyuganda')
+        self.assertEqual(call.kwargs['json']['customer']['phonenumber'], '+256700123456')
+        self.assertEqual(call.kwargs['timeout'], 15)
+
 
 class UserRegistrationTests(BaseTestCase):
     """Tests for user registration"""
@@ -287,17 +745,21 @@ class UserRegistrationTests(BaseTestCase):
         self.assertTemplateUsed(response, 'signup.html')
     
     def test_valid_registration(self):
-        import uuid
         response = self.client.post(reverse('signup'), {
             'email': 'newuser@example.com',
             'first_name': 'New',
             'last_name': 'User',
+            'phone': '+256712345678',
             'password': 'StrongPass123',
             'confirm_password': 'StrongPass123',
             'terms': 'on'
         })
         self.assertEqual(response.status_code, 302)  # Redirect after success
         self.assertTrue(User.objects.filter(email='newuser@example.com').exists())
+        self.assertEqual(
+            Profile.objects.get(user__email='newuser@example.com').phone,
+            '+256712345678',
+        )
 
     def test_registration_allows_immediate_login(self):
         response = self.client.post(reverse('signup'), {
@@ -324,7 +786,7 @@ class UserRegistrationTests(BaseTestCase):
         })
         # Should show error
         self.assertEqual(response.status_code, 200)
-        self.assertFormError(response, 'form', None, 'Passwords do not match')
+        self.assertFormError(response.context['form'], None, 'Passwords do not match')
     
     def test_registration_short_password(self):
         response = self.client.post(reverse('signup'), {
@@ -371,7 +833,7 @@ class UserLoginTests(BaseTestCase):
             'password': 'wrongpass'
         })
         self.assertEqual(response.status_code, 200)
-        self.assertFormError(response, 'form', None, 'Invalid email or password')
+        self.assertContains(response, 'Invalid email or password')
     
     def test_login_with_nonexistent_user(self):
         response = self.client.post(reverse('login'), {
@@ -388,6 +850,46 @@ class UserLoginTests(BaseTestCase):
 
 
 class HostelUploadTests(BaseTestCase):
+    def test_admin_upload_saves_hostel_payout_destinations(self):
+        admin_user = User.objects.create(
+            id=str(uuid.uuid4()),
+            email='payout-admin@example.com',
+            first_name='Payout',
+            last_name='Admin',
+        )
+        admin_user.set_password('StrongPass123')
+        admin_user.save()
+        Profile.objects.create(
+            user=admin_user,
+            full_name='Payout Admin',
+            email='payout-admin@example.com',
+            role='admin',
+        )
+
+        self.client.force_login(admin_user)
+        response = self.client.post(reverse('hostel_upload'), {
+            'name': 'Payout Hostel',
+            'description': 'A hostel with payout details',
+            'address': '123 Finance Road',
+            'city': 'Kampala',
+            'country': 'Uganda',
+            'mtn_merchant_code': 'MTN-12345',
+            'airtel_merchant_code': 'AIRTEL-67890',
+            'payout_bank_name': 'Example Bank',
+            'payout_bank_account_name': 'Payout Hostel Ltd',
+            'payout_bank_account_number': '00123456789',
+            'payout_bank_branch': 'Kampala Main',
+        })
+
+        self.assertEqual(response.status_code, 302)
+        hostel = Hostel.objects.get(name='Payout Hostel')
+        self.assertEqual(hostel.mtn_merchant_code, 'MTN-12345')
+        self.assertEqual(hostel.airtel_merchant_code, 'AIRTEL-67890')
+        self.assertEqual(hostel.payout_bank_name, 'Example Bank')
+        self.assertEqual(hostel.payout_bank_account_name, 'Payout Hostel Ltd')
+        self.assertEqual(hostel.payout_bank_account_number, '00123456789')
+        self.assertEqual(hostel.payout_bank_branch, 'Kampala Main')
+
     def test_admin_upload_generates_rooms_from_label_range(self):
         admin_user = User.objects.create(
             id=str(uuid.uuid4()),
@@ -455,30 +957,38 @@ class HostelUploadTests(BaseTestCase):
             'country': 'Uganda',
             'university': 'Makerere University',
             'distance': '3 km',
-            'price': '180000',
-            'rating': '4.8',
-            'amenities': 'Wi-Fi, Breakfast',
-            'contact': '+256700000001',
-            'phone': '+256700000001',
-            'email': 'newhostel@example.com',
             'image_url': 'https://example.com/hostel.jpg',
-            'check_in_time': '14:00',
-            'check_out_time': '11:00',
-            'room_number': '101',
-            'room_name': 'Standard Room',
-            'room_type': 'Single',
-            'capacity': '1',
-            'available_quantity': '2',
-            'price_per_semester': '300000',
-            'manager_email': 'manager@example.com',
+            'price_single': '180000',
+            'room_available_single': 'on',
         })
 
         self.assertEqual(response.status_code, 302)
         hostel = Hostel.objects.get(name='New Hostel')
         self.assertEqual(hostel.city, 'Kampala')
+        manager_response = self.client.post(
+            reverse('api_create_manager'),
+            json.dumps({
+                'full_name': 'Hostel Manager',
+                'email': 'manager@example.com',
+                'phone': '+256700000001',
+                'password': 'StrongPass123',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(manager_response.status_code, 200)
         manager_user = User.objects.get(email='manager@example.com')
         manager_profile = Profile.objects.get(user=manager_user)
         self.assertEqual(manager_profile.role, 'manager')
+        assignment_response = self.client.post(
+            reverse('admin_assign_manager'),
+            json.dumps({
+                'manager_id': str(manager_profile.id),
+                'hostel_id': str(hostel.id),
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(assignment_response.status_code, 200)
+        manager_profile.refresh_from_db()
         self.assertEqual(manager_profile.hostel, hostel)
 
     def test_admin_upload_saves_gallery_images(self):
@@ -564,6 +1074,49 @@ class AdminManagerAssignmentPageTests(BaseTestCase):
 
 
 class FullHostelBookingTests(BaseTestCase):
+    def test_manager_occupancy_uses_room_rate_and_semester_count(self):
+        manager_user = User.objects.create(
+            id=str(uuid.uuid4()),
+            email='manager-price@example.com',
+            first_name='Room',
+            last_name='Manager',
+        )
+        manager_user.set_password('StrongPass123')
+        manager_user.save()
+        Profile.objects.create(
+            user=manager_user,
+            full_name='Room Manager',
+            email=manager_user.email,
+            role='manager',
+            hostel=self.hostel,
+        )
+        room = Room.objects.create(
+            hostel=self.hostel,
+            room_number='201',
+            room_name='Double Room',
+            room_type='Double',
+            capacity=2,
+            price_per_semester=250000,
+        )
+        self.client.force_login(manager_user)
+
+        response = self.client.post(reverse('manager_add_occupancy'), json.dumps({
+            'room_id': str(room.id),
+            'email': 'student@example.com',
+            'first_name': 'Test',
+            'last_name': 'Student',
+            'check_in': '2026-07-10',
+            'check_out': '2026-07-12',
+            'students': 2,
+            'semesters': 3,
+            'total_price': '1',
+        }), content_type='application/json')
+
+        self.assertEqual(response.status_code, 200)
+        booking = Booking.objects.get()
+        self.assertEqual(booking.semesters, 3)
+        self.assertEqual(booking.total_price, room.price_per_semester * 3)
+
     def test_full_hostel_blocks_booking(self):
         self.hostel.is_full = True
         self.hostel.save(update_fields=['is_full'])
@@ -655,12 +1208,16 @@ class APIEndpointTests(BaseTestCase):
                 'check_in': '2026-05-01',
                 'check_out': '2026-05-03',
                 'students': 1,
+                'semesters': 2,
                 'special_requests': ''
             }),
             content_type='application/json'
         )
         self.assertEqual(response.status_code, 201)
         self.assertEqual(Booking.objects.count(), 1)
+        booking = Booking.objects.get()
+        self.assertEqual(booking.semesters, 2)
+        self.assertEqual(booking.total_price, room.price_per_semester * 2)
     
     def test_create_booking_unauthenticated(self):
         from .models import Room

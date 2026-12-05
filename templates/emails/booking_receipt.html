@@ -7,8 +7,20 @@
 <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0a0a0a; color: #fafafa; padding: 20px; margin: 0;">
     <div style="max-width: 650px; margin: 0 auto; background: #1a1a1a; border-radius: 12px; padding: 40px; border: 1px solid #333;">
         <div style="text-align: center; margin-bottom: 30px;">
-            <h1 style="color: #64ffda; margin: 0; font-size: 28px;">Booking Confirmation</h1>
-            <p style="color: #888888; font-size: 14px; margin-top: 8px;">{% if booking.payment_status == 'Paid' %}Your reservation is confirmed and paid.{% else %}Your reservation is confirmed; payment is due on arrival.{% endif %}</p>
+            <h1 style="color: #64ffda; margin: 0; font-size: 28px;">{% if payment %}Payment Receipt{% else %}Booking Confirmation{% endif %}</h1>
+            <p style="color: #888888; font-size: 14px; margin-top: 8px;">{% if payment %}Your payment has been verified and your booking is confirmed.{% elif booking.booking_status == 'Confirmed' %}Your booking is confirmed; payment is still pending.{% else %}Your booking request has been received; payment is still pending.{% endif %}</p>
+        </div>
+
+        <h2 style="color: #ffffff; font-size: 18px; margin: 0 0 15px 0;">Customer Details</h2>
+        <div style="background: #0f0f0f; border-radius: 10px; padding: 20px; margin-bottom: 20px; border: 1px solid #333;">
+            <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+                <span style="color: #888888; font-size: 13px;">Name</span>
+                <span style="color: #ffffff; font-weight: 500;">{{ booking.customer.get_full_name|default:booking.customer.email }}</span>
+            </div>
+            <div style="display: flex; justify-content: space-between;">
+                <span style="color: #888888; font-size: 13px;">Email</span>
+                <span style="color: #ffffff; font-weight: 500;">{{ booking.customer.email }}</span>
+            </div>
         </div>
 
         <div style="background: #0f0f0f; border-radius: 10px; padding: 20px; margin-bottom: 25px; border: 1px solid #333;">
@@ -25,6 +37,28 @@
                 <span style="color: #ff9d00; font-weight: 600; font-size: 14px;">{{ booking.payment_status }}</span>
             </div>
         </div>
+
+        {% if payment %}
+        <h2 style="color: #ffffff; font-size: 18px; margin: 0 0 15px 0;">Payment Receipt</h2>
+        <div style="background: #0f0f0f; border-radius: 10px; padding: 20px; margin-bottom: 25px; border: 1px solid #333;">
+            <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+                <span style="color: #888888; font-size: 13px;">Amount Paid</span>
+                <span style="color: #64ffda; font-weight: 700;">UGX {{ payment.amount|floatformat:0 }}</span>
+            </div>
+            <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+                <span style="color: #888888; font-size: 13px;">Payment Method</span>
+                <span style="color: #ffffff; font-weight: 500;">{{ payment.get_payment_method_display }}</span>
+            </div>
+            <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+                <span style="color: #888888; font-size: 13px;">Transaction Reference</span>
+                <span style="color: #ffffff; font-weight: 500;">{{ payment.transaction_reference }}</span>
+            </div>
+            <div style="display: flex; justify-content: space-between;">
+                <span style="color: #888888; font-size: 13px;">Verified At</span>
+                <span style="color: #ffffff; font-weight: 500;">{{ payment.paid_at|date:"F j, Y H:i" }}</span>
+            </div>
+        </div>
+        {% endif %}
 
         <h2 style="color: #ffffff; font-size: 18px; margin: 0 0 15px 0;">Hostel Details</h2>
         <div style="background: #0f0f0f; border-radius: 10px; padding: 20px; margin-bottom: 20px; border: 1px solid #333;">
@@ -131,8 +165,7 @@
         </div>
 
         <p style="color: #888888; font-size: 14px; text-align: center; margin-bottom: 0;">
-            A copy of this receipt has been sent to your email.
-            Please bring this confirmation (or your booking reference) when checking in.
+            {% if payment %}A copy of this payment receipt has been sent to your email. Please bring your booking reference when checking in.{% else %}This confirms your booking request; it is not a payment receipt.{% endif %}
         </p>
     </div>
 </body>

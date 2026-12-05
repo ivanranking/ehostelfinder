@@ -12,7 +12,7 @@
             </svg>
         </div>
         <h1 class="text-3xl font-['Space_Grotesk'] font-bold mb-4">{% if payment_confirmed %}Payment Successful{% else %}Payment Processing{% endif %}</h1>
-        <p class="text-[var(--muted)] mb-6">{% if payment_confirmed %}Your payment was confirmed by Stripe and your booking is paid.{% else %}Stripe is still confirming your payment. Check your bookings shortly; this page does not mark a booking as paid.{% endif %}</p>
+        <p class="text-[var(--muted)] mb-6">{% if payment_confirmed %}Your payment was confirmed by the payment provider and your booking is paid.{% else %}Your payment is still being confirmed. Check your bookings shortly; this page does not mark a booking as paid until the transaction is verified.{% endif %}</p>
         {% if booking %}
         <div class="bg-[var(--bg)] rounded-xl p-4 border border-[var(--border)] text-left mb-6">
             <h3 class="font-['Space_Grotesk'] font-semibold mb-2 text-[var(--accent)]">Booking Details</h3>

@@ -73,9 +73,11 @@ path('hostel/<str:id>/', views.hostel_detail, name='hostel_detail'),
     
     # Payment
     path('api/payments/process/', views.process_payment, name='api_process_payment'),
+    path('api/payments/hostel-report/', views.submit_hostel_payment_report, name='api_hostel_payment_report'),
     path('api/payments/verify/', views.verify_payment, name='api_verify_payment'),
     path('api/payments/flutterwave/validate/', views.flutterwave_validate_payment, name='flutterwave_validate_payment'),
     path('api/payments/flutterwave/webhook/', views.flutterwave_webhook, name='flutterwave_webhook'),
+    path('api/payments/flutterwave/checkout/', views.create_flutterwave_checkout_session, name='flutterwave_checkout'),
     path('api/payments/stripe/webhook/', views.stripe_webhook, name='stripe_webhook'),
     path('api/payments/checkout/', views.create_stripe_checkout_session, name='stripe_checkout'),
     path('payments/success/', views.payment_success, name='payment_success'),

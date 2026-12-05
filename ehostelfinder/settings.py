@@ -13,6 +13,8 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 from pathlib import Path
 import os
 import dj_database_url
+from django.core.management.utils import get_random_secret_key
+from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -26,15 +28,13 @@ load_dotenv()
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.getenv('DEBUG', 'True') == 'True'
-SECRET_KEY = os.getenv('SECRET_KEY', '')
+DEBUG = os.getenv('DEBUG', 'False').strip().lower() in {'true', '1', 'yes'}
+SECRET_KEY = os.getenv('SECRET_KEY', '').strip()
 if not SECRET_KEY:
     if not DEBUG:
-        from django.core.exceptions import ImproperlyConfigured
         raise ImproperlyConfigured('SECRET_KEY must be configured when DEBUG is disabled.')
-    SECRET_KEY = 'django-insecure-ub7h$l^%v(lwhfsz^&h=25w=&d+(!s8#to*#2e%m5i5(jdl!s)'
+    SECRET_KEY = get_random_secret_key()
 elif not DEBUG and SECRET_KEY.startswith('django-insecure-'):
-    from django.core.exceptions import ImproperlyConfigured
     raise ImproperlyConfigured('Set a secure SECRET_KEY before deploying with DEBUG disabled.')
 
 ALLOWED_HOSTS = ['localhost', '127.0.0.1']
@@ -44,7 +44,9 @@ if RENDER_HOSTNAME:
 
 allowed_hosts_env = os.getenv('ALLOWED_HOSTS')
 if allowed_hosts_env:
-    ALLOWED_HOSTS.extend([host.strip() for host in allowed_hosts_env.split(',')])
+    ALLOWED_HOSTS.extend([host.strip() for host in allowed_hosts_env.split(',') if host.strip()])
+if not DEBUG and not RENDER_HOSTNAME and not allowed_hosts_env:
+    raise ImproperlyConfigured('Set ALLOWED_HOSTS or RENDER_EXTERNAL_HOSTNAME in production.')
 
 
 # Application definition
@@ -103,6 +105,8 @@ handler500 = 'hostels.views.custom_500'
 # Prefer the Supabase connection string from the environment.
 # This ensures the app uses the remote Supabase/Postgres service rather than a local Django database.
 database_url = os.getenv('DATABASE_URL') or os.getenv('SUPABASE_DATABASE_URL')
+if not DEBUG and not database_url:
+    raise ImproperlyConfigured('DATABASE_URL must be configured when DEBUG is disabled.')
 if database_url:
     DATABASES = {
         'default': dj_database_url.parse(
@@ -117,7 +121,11 @@ else:
             'ENGINE': 'django.db.backends.postgresql',
             'NAME': os.getenv('SUPABASE_DB_NAME', os.getenv('DB_NAME', 'postgres')),
             'USER': os.getenv('SUPABASE_DB_USER', os.getenv('DB_USER', 'postgres')),
-            'PASSWORD': os.getenv('SUPABASE_PASSWORD', os.getenv('DB_PASSWORD', '')),
+            'PASSWORD': (
+                os.getenv('SUPABASE_PASSWORD')
+                or os.getenv('SUPABASE_DB_PASSWORD')
+                or os.getenv('DB_PASSWORD', '')
+            ),
             'HOST': os.getenv('SUPABASE_DB_HOST', os.getenv('DB_HOST', 'localhost')),
             'PORT': os.getenv('SUPABASE_DB_PORT', os.getenv('DB_PORT', '5432')),
             'OPTIONS': {
@@ -137,6 +145,8 @@ SUPABASE_STORAGE_BUCKET = os.getenv('SUPABASE_STORAGE_BUCKET', 'hostel-images')
 STRIPE_SECRET_KEY = os.getenv('STRIPE_SECRET_KEY', '')
 STRIPE_PUBLISHABLE_KEY = os.getenv('STRIPE_PUBLISHABLE_KEY', '')
 STRIPE_WEBHOOK_SECRET = os.getenv('STRIPE_WEBHOOK_SECRET', '')
+FLW_SECRET_KEY = os.getenv('FLW_SECRET_KEY', '')
+FLW_SECRET_HASH = os.getenv('FLW_SECRET_HASH', '')
 
 # Google OAuth
 GOOGLE_CLIENT_ID = os.getenv('GOOGLE_CLIENT_ID', '')
@@ -176,13 +186,22 @@ MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
 SITE_URL = os.getenv('SITE_URL', 'http://localhost:8000')
-EMAIL_BACKEND = os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.locmem.EmailBackend')
+EMAIL_BACKEND = os.getenv('EMAIL_BACKEND') or (
+    'django.core.mail.backends.console.EmailBackend'
+    if DEBUG else 'django.core.mail.backends.smtp.EmailBackend'
+)
 EMAIL_HOST = os.getenv('EMAIL_HOST', 'smtp.gmail.com')
 EMAIL_PORT = int(os.getenv('EMAIL_PORT', 587))
 EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'True') == 'True'
 EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
-DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'Hostel <noreply@ehostelfinder.com>')
+DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL') or EMAIL_HOST_USER or 'Hostel <noreply@ehostelfinder.com>'
+if not DEBUG and EMAIL_BACKEND.endswith('smtp.EmailBackend'):
+    if not EMAIL_HOST_USER or not EMAIL_HOST_PASSWORD:
+        raise ImproperlyConfigured('EMAIL_HOST_USER and EMAIL_HOST_PASSWORD are required for production SMTP.')
+
+if not DEBUG and not FLW_SECRET_KEY:
+    raise ImproperlyConfigured('FLW_SECRET_KEY is required for the configured Flutterwave checkout.')
 
 # Default primary key field type
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
@@ -196,23 +215,18 @@ STORAGES = {
     },
 }
 
-if os.getenv('RENDER_EXTERNAL_HOSTNAME'):
-    SECURE_SSL_REDIRECT = True
-    SESSION_COOKIE_SECURE = True
-    CSRF_COOKIE_SECURE = True
-    SECURE_HSTS_SECONDS = 31536000
-    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
-    SECURE_HSTS_PRELOAD = True
-    SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
+SECURE_SSL_REDIRECT = not DEBUG
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
+SECURE_HSTS_SECONDS = 31536000 if not DEBUG else 0
+SECURE_HSTS_INCLUDE_SUBDOMAINS = not DEBUG
+SECURE_HSTS_PRELOAD = not DEBUG
+SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
+SECURE_CONTENT_TYPE_NOSNIFF = True
+X_FRAME_OPTIONS = 'DENY'
 
-if not DEBUG:
-    SECURE_SSL_REDIRECT = True
-    SESSION_COOKIE_SECURE = True
-    CSRF_COOKIE_SECURE = True
-    SECURE_HSTS_SECONDS = 31536000
-    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
-    SECURE_HSTS_PRELOAD = True
-    SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
+if RENDER_HOSTNAME:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
 if DEBUG:
     EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'

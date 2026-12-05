@@ -173,12 +173,15 @@
         <!-- Step 1: Payment Method Selection -->
         <div id="payment-method-selection">
             <p class="text-sm font-medium mb-3 text-[var(--fg)]">Select Payment Method</p>
-            <div class="grid grid-cols-2 gap-3">
-                <button onclick="selectPaymentMethod('Stripe')" class="p-3 border border-[var(--border)] rounded-xl hover:bg-[var(--bg)] transition-colors text-center">
-                    <svg class="w-6 h-6 mx-auto mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h4l3-3 4 4 7-7v10M3 10l3-3m0 0L3 5a2 2 0 012-2h10a2 2 0 012 2v4M6 10V5a2 2 0 012-2h8a2 2 0 012 2v5"/>
-                    </svg>
-                    <span class="text-xs">Secure Card Checkout</span>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <button id="pay-mtn-button" onclick="selectPaymentMethod('MTN MoMo')" class="p-3 border border-[var(--border)] rounded-xl hover:bg-[var(--bg)] transition-colors text-center hidden">
+                    <span class="text-xs font-medium">MTN MoMo</span>
+                </button>
+                <button id="pay-airtel-button" onclick="selectPaymentMethod('Airtel Money')" class="p-3 border border-[var(--border)] rounded-xl hover:bg-[var(--bg)] transition-colors text-center hidden">
+                    <span class="text-xs font-medium">Airtel Money</span>
+                </button>
+                <button id="pay-bank-button" onclick="selectPaymentMethod('Bank Transfer')" class="p-3 border border-[var(--border)] rounded-xl hover:bg-[var(--bg)] transition-colors text-center hidden">
+                    <span class="text-xs font-medium">Bank Transfer</span>
                 </button>
                     <button onclick="selectPaymentMethod('Cash')" class="p-3 border border-[var(--border)] rounded-xl hover:bg-[var(--bg)] transition-colors text-center">
                         <svg class="w-6 h-6 mx-auto mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -187,107 +190,6 @@
                         <span class="text-xs">Cash on Arrival</span>
                     </button>
             </div>
-        </div>
-
-        <!-- Step 2: Card Payment Form -->
-        <div id="card-payment-form" class="hidden">
-            <p class="text-sm font-medium mb-3 text-[var(--fg)]">Card Details</p>
-            <div class="space-y-3">
-                <div>
-                    <label class="block text-xs text-[var(--muted)] mb-1">Card Number</label>
-                    <input type="text" id="card-number" placeholder="1234 5678 9012 3456" class="w-full px-3 py-2 bg-[var(--bg)] border border-[var(--border)] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]">
-                </div>
-                <div class="grid grid-cols-2 gap-3">
-                    <div>
-                        <label class="block text-xs text-[var(--muted)] mb-1">Expiry</label>
-                        <input type="text" id="card-expiry" placeholder="MM/YY" class="w-full px-3 py-2 bg-[var(--bg)] border border-[var(--border)] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]">
-                    </div>
-                    <div>
-                        <label class="block text-xs text-[var(--muted)] mb-1">CVC</label>
-                        <input type="text" id="card-cvc" placeholder="123" class="w-full px-3 py-2 bg-[var(--bg)] border border-[var(--border)] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]">
-                    </div>
-                </div>
-            </div>
-            <div id="card-errors" class="text-red-500 text-xs mt-2 hidden"></div>
-            <button id="submit-card-payment" onclick="processCardPayment()" class="w-full btn-primary mt-4 py-2.5">
-                Pay Now
-            </button>
-        </div>
-
-        <!-- Step 2: Mobile Money Form -->
-        <div id="mobile-money-form" class="hidden">
-            <p class="text-sm font-medium mb-3 text-[var(--fg)]">Mobile Money Details</p>
-            <div class="space-y-3">
-                <div>
-                    <label class="block text-xs text-[var(--muted)] mb-1">Network</label>
-                    <select id="mm-network" class="w-full px-3 py-2 bg-[var(--bg)] border border-[var(--border)] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]">
-                        <option value="MTN">MTN Mobile Money</option>
-                        <option value="AIRTEL">Airtel Money</option>
-                    </select>
-                </div>
-                <div>
-                    <label class="block text-xs text-[var(--muted)] mb-1">Phone Number</label>
-                    <input type="tel" id="mm-phone" placeholder="+256 7XX XXX XXX" class="w-full px-3 py-2 bg-[var(--bg)] border border-[var(--border)] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]">
-                </div>
-            </div>
-            <button onclick="processMobileMoneyPayment()" class="w-full btn-primary mt-4 py-2.5">
-                Pay Now
-            </button>
-        </div>
-
-        <!-- Step 2: Bank Transfer Info -->
-        <div id="bank-transfer-info" class="hidden">
-            <p class="text-sm font-medium mb-3 text-[var(--fg)]">Bank Transfer</p>
-            <p class="text-sm text-[var(--muted)] mb-4">You will receive virtual bank account details after initiating the payment.</p>
-            <button onclick="processBankTransferPayment()" class="w-full btn-primary py-2.5">
-                Generate Account Details
-            </button>
-        </div>
-
-        <!-- Step 3: Bank Details Display (after charge) -->
-        <div id="bank-details-display" class="hidden">
-            <p class="text-sm font-medium mb-3 text-[var(--fg)]">Send Money To:</p>
-            <div class="bg-[var(--bg)] rounded-lg p-4 space-y-2">
-                <div>
-                    <label class="text-xs text-[var(--muted)]">Bank Name</label>
-                    <p id="bd-bank-name" class="font-medium"></p>
-                </div>
-                <div>
-                    <label class="text-xs text-[var(--muted)]">Account Number</label>
-                    <p id="bd-account-number" class="font-medium font-mono text-lg"></p>
-                </div>
-                <div>
-                    <label class="text-xs text-[var(--muted)]">Transfer Note</label>
-                    <p id="bd-transfer-note" class="font-medium"></p>
-                </div>
-                <div>
-                    <label class="text-xs text-[var(--muted)]">Expires In</label>
-                    <p id="bd-expires" class="font-medium"></p>
-                </div>
-            </div>
-            <button onclick="verifyAndReload()" class="w-full btn-primary mt-4 py-2.5">
-                I've Made the Transfer - Verify Payment
-            </button>
-        </div>
-
-        <!-- Step 3: OTP Validation -->
-        <div id="otp-form" class="hidden">
-            <p class="text-sm font-medium mb-3 text-[var(--fg)]">Enter OTP</p>
-            <p class="text-xs text-[var(--muted)] mb-3">An OTP has been sent to your registered phone number.</p>
-            <input type="text" id="otp-input" placeholder="Enter OTP" class="w-full px-3 py-2 bg-[var(--bg)] border border-[var(--border)] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]">
-            <div id="otp-errors" class="text-red-500 text-xs mt-2 hidden"></div>
-            <button onclick="validatePayment()" class="w-full btn-primary mt-4 py-2.5">
-                Verify Payment
-            </button>
-        </div>
-
-        <!-- Step 3: Mobile Money Redirect -->
-        <div id="mm-redirect" class="hidden">
-            <p class="text-sm font-medium mb-3 text-[var(--fg)]">Complete Payment</p>
-            <p class="text-sm text-[var(--muted)] mb-4">Click the button below to complete your payment via mobile money.</p>
-            <button id="mm-redirect-btn" onclick="redirectToPayment()" class="w-full btn-primary py-2.5">
-                Complete Payment
-            </button>
         </div>
 
         <!-- Step 3: Cash Confirmation -->
@@ -299,15 +201,30 @@
             </button>
         </div>
 
-        <!-- Step 2: Stripe Payment -->
-        <div id="stripe-payment-form" class="hidden">
-            <p class="text-sm font-medium mb-3 text-[var(--fg)]">Secure Payment via Stripe</p>
-            <p class="text-sm text-[var(--muted)] mb-4">Pay securely with your card, Apple Pay, or Google Pay. You'll be redirected to Stripe's secure checkout page.</p>
-            <button onclick="processStripePayment()" class="w-full btn-primary py-2.5 flex items-center justify-center gap-2">
+        <!-- Direct hostel payment destinations -->
+        <div id="hostel-payment-form" class="hidden">
+            <p class="text-sm font-medium mb-2 text-[var(--fg)]">Pay the hostel directly</p>
+            <p id="merchant-payment-method" class="text-sm text-[var(--muted)]"></p>
+            <p id="merchant-payment-destination" class="my-2 rounded-lg bg-[var(--bg)] border border-[var(--border)] p-3 text-sm font-medium break-words"></p>
+            <p class="text-sm text-[var(--muted)]">Send the exact amount shown below. Your report stays pending until an administrator checks the transaction.</p>
+            <div class="my-3 grid grid-cols-2 gap-2 text-sm">
+                <p>Amount: <strong id="merchant-payment-amount"></strong></p>
+                <p>Booking: <strong id="merchant-payment-booking"></strong></p>
+            </div>
+            <label for="merchant-transaction-reference" class="block text-sm mb-1">Transaction ID / receipt reference</label>
+            <input id="merchant-transaction-reference" maxlength="100" required autocomplete="off" class="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 mb-3" />
+            <button type="button" onclick="submitHostelPaymentReport()" class="w-full btn-primary py-2.5">Submit payment report</button>
+        </div>
+
+        <!-- Platform-hosted checkout fallback -->
+        <div id="flutterwave-payment-form" class="hidden">
+            <p class="text-sm font-medium mb-3 text-[var(--fg)]">Secure Payment via Flutterwave</p>
+            <p class="text-sm text-[var(--muted)] mb-4">Pay securely by card or supported mobile money on Flutterwave's hosted checkout. Your card details are never entered on this site.</p>
+            <button onclick="processFlutterwavePayment()" class="w-full btn-primary py-2.5 flex items-center justify-center gap-2">
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h4l3-3 4 4 7-7v10M3 10l3-3m0 0L3 5a2 2 0 012-2h10a2 2 0 012 2v5"/>
                 </svg>
-                Pay with Stripe
+                Continue to Flutterwave
             </button>
         </div>
 
@@ -321,9 +238,6 @@
 
 <script>
 let currentBookingId = null;
-let currentTxRef = null;
-let currentFlwRef = null;
-let currentPaymentMethod = null;
 let currentBookingData = null;
 
 const bookingsData = {};
@@ -347,6 +261,12 @@ bookingsData['{{ booking.id }}'] = {
         contact: '{{ booking.hostel.contact|default_if_none:""|escapejs }}',
         phone: '{{ booking.hostel.phone|default_if_none:""|escapejs }}',
         email: '{{ booking.hostel.email|default_if_none:""|escapejs }}',
+        mtn_merchant_code: '{{ booking.hostel.mtn_merchant_code|escapejs }}',
+        airtel_merchant_code: '{{ booking.hostel.airtel_merchant_code|escapejs }}',
+        payout_bank_name: '{{ booking.hostel.payout_bank_name|escapejs }}',
+        payout_bank_account_name: '{{ booking.hostel.payout_bank_account_name|escapejs }}',
+        payout_bank_account_number: '{{ booking.hostel.payout_bank_account_number|escapejs }}',
+        payout_bank_branch: '{{ booking.hostel.payout_bank_branch|escapejs }}',
         amenities: {{ booking.hostel.amenities|safe }},
     },
     room: {
@@ -427,201 +347,18 @@ function closePaymentModal() {
 
 function resetPaymentForms() {
     document.getElementById('payment-method-selection').classList.remove('hidden');
-    document.getElementById('card-payment-form').classList.add('hidden');
-    document.getElementById('mobile-money-form').classList.add('hidden');
-    document.getElementById('bank-transfer-info').classList.add('hidden');
-    document.getElementById('bank-details-display').classList.add('hidden');
-    document.getElementById('otp-form').classList.add('hidden');
-    document.getElementById('mm-redirect').classList.add('hidden');
     document.getElementById('cash-confirm').classList.add('hidden');
-    document.getElementById('stripe-payment-form').classList.add('hidden');
+    document.getElementById('flutterwave-payment-form').classList.add('hidden');
     document.getElementById('payment-loading').classList.add('hidden');
-    document.getElementById('card-errors').classList.add('hidden');
-    document.getElementById('otp-errors').classList.add('hidden');
 }
 
 function selectPaymentMethod(method) {
-    currentPaymentMethod = method;
     document.getElementById('payment-method-selection').classList.add('hidden');
 
-    if (method === 'Credit Card') {
-        document.getElementById('card-payment-form').classList.remove('hidden');
-    } else if (method === 'Mobile Money') {
-        document.getElementById('mobile-money-form').classList.remove('hidden');
-    } else if (method === 'Bank Transfer') {
-        document.getElementById('bank-transfer-info').classList.remove('hidden');
-    } else if (method === 'Cash') {
+    if (method === 'Cash') {
         document.getElementById('cash-confirm').classList.remove('hidden');
-    } else if (method === 'Stripe') {
-        document.getElementById('stripe-payment-form').classList.remove('hidden');
-    }
-}
-
-    async function processCardPayment() {
-    const cardNumber = document.getElementById('card-number').value.trim();
-    const expiry = document.getElementById('card-expiry').value.trim();
-    const cvc = document.getElementById('card-cvc').value.trim();
-
-    if (!cardNumber || !expiry || !cvc) {
-        showError('card-errors', 'Please fill in all card details');
-        return;
-    }
-
-    const [expMonth, expYear] = expiry.split('/');
-    if (!expMonth || !expYear) {
-        showError('card-errors', 'Please enter a valid expiry date (MM/YY)');
-        return;
-    }
-
-    document.getElementById('payment-loading').classList.remove('hidden');
-    document.getElementById('card-payment-form').classList.add('hidden');
-
-    try {
-        const response = await fetch('/api/payments/process/', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-CSRFToken': getCSRFToken()
-            },
-            body: JSON.stringify({
-                booking_id: currentBookingId,
-                payment_method: 'Credit Card',
-                test_mode: true,
-                payment_details: {
-                    cardno: cardNumber.replace(/\s/g, ''),
-                    cvv: cvc,
-                    expirymonth: expMonth.trim(),
-                    expiryyear: expYear.trim(),
-                    currency: 'USD'
-                }
-            })
-        });
-        const data = await response.json();
-
-        if (!data.success) {
-            showError('card-errors', data.error || 'Payment failed');
-            document.getElementById('card-payment-form').classList.remove('hidden');
-            document.getElementById('payment-loading').classList.add('hidden');
-            return;
-        }
-
-        currentTxRef = data.transaction_reference;
-        currentFlwRef = data.flw_ref;
-
-        if (data.paid) {
-            showToast('Booking reserved. Payment is due on arrival.', 'success');
-            setTimeout(() => {
-                closePaymentModal();
-                location.reload();
-            }, 1500);
-            return;
-        }
-    } catch (error) {
-        showError('card-errors', 'An error occurred. Please try again.');
-        document.getElementById('card-payment-form').classList.remove('hidden');
-        document.getElementById('payment-loading').classList.add('hidden');
-    }
-}
-
-    async function processMobileMoneyPayment() {
-    const network = document.getElementById('mm-network').value;
-    const phone = document.getElementById('mm-phone').value.trim();
-
-    if (!phone) {
-        showToast('Please enter your phone number', 'error');
-        return;
-    }
-
-    document.getElementById('payment-loading').classList.remove('hidden');
-    document.getElementById('mobile-money-form').classList.add('hidden');
-
-    try {
-        const response = await fetch('/api/payments/process/', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-CSRFToken': getCSRFToken()
-            },
-            body: JSON.stringify({
-                booking_id: currentBookingId,
-                payment_method: 'Mobile Money',
-                test_mode: true,
-                payment_details: {
-                    network: 'uganda',
-                    network_provider: network,
-                    phonenumber: phone
-                }
-            })
-        });
-        const data = await response.json();
-
-        if (!data.success) {
-            showToast(data.error || 'Payment failed', 'error');
-            document.getElementById('mobile-money-form').classList.remove('hidden');
-            document.getElementById('payment-loading').classList.add('hidden');
-            return;
-        }
-
-        currentTxRef = data.transaction_reference;
-        currentFlwRef = data.flw_ref;
-
-        if (data.paid) {
-            showToast('Booking confirmed successfully!', 'success');
-            setTimeout(() => {
-                closePaymentModal();
-                location.reload();
-            }, 1500);
-            return;
-        }
-    } catch (error) {
-        showToast('An error occurred. Please try again.', 'error');
-        document.getElementById('mobile-money-form').classList.remove('hidden');
-        document.getElementById('payment-loading').classList.add('hidden');
-    }
-}
-
-    async function processBankTransferPayment() {
-    document.getElementById('payment-loading').classList.remove('hidden');
-    document.getElementById('bank-transfer-info').classList.add('hidden');
-
-    try {
-        const response = await fetch('/api/payments/process/', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-CSRFToken': getCSRFToken()
-            },
-            body: JSON.stringify({
-                booking_id: currentBookingId,
-                payment_method: 'Bank Transfer',
-                test_mode: true,
-                payment_details: {}
-            })
-        });
-        const data = await response.json();
-
-        if (!data.success) {
-            showToast(data.error || 'Payment failed', 'error');
-            document.getElementById('bank-transfer-info').classList.remove('hidden');
-            document.getElementById('payment-loading').classList.add('hidden');
-            return;
-        }
-
-        currentTxRef = data.transaction_reference;
-        currentFlwRef = data.flw_ref;
-
-        if (data.paid) {
-            showToast('Booking confirmed successfully!', 'success');
-            setTimeout(() => {
-                closePaymentModal();
-                location.reload();
-            }, 1500);
-            return;
-        }
-    } catch (error) {
-        showToast('An error occurred. Please try again.', 'error');
-        document.getElementById('bank-transfer-info').classList.remove('hidden');
-        document.getElementById('payment-loading').classList.add('hidden');
+    } else {
+        document.getElementById('flutterwave-payment-form').classList.remove('hidden');
     }
 }
 
@@ -662,12 +399,12 @@ function selectPaymentMethod(method) {
     }
 }
 
-async function processStripePayment() {
+async function processFlutterwavePayment() {
     document.getElementById('payment-loading').classList.remove('hidden');
-    document.getElementById('stripe-payment-form').classList.add('hidden');
+    document.getElementById('flutterwave-payment-form').classList.add('hidden');
 
     try {
-        const response = await fetch('/api/payments/checkout/', {
+        const response = await fetch('/api/payments/flutterwave/checkout/', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -680,103 +417,55 @@ async function processStripePayment() {
         const data = await response.json();
 
         if (data.checkout_url) {
-            window.location.href = data.checkout_url;
+            window.location.assign(data.checkout_url);
         } else {
-            showToast(data.error || 'Failed to create Stripe checkout session', 'error');
-            document.getElementById('stripe-payment-form').classList.remove('hidden');
+            showToast(data.error || 'Failed to create Flutterwave checkout session', 'error');
+            document.getElementById('flutterwave-payment-form').classList.remove('hidden');
             document.getElementById('payment-loading').classList.add('hidden');
         }
     } catch (error) {
         showToast('An error occurred. Please try again.', 'error');
-        document.getElementById('stripe-payment-form').classList.remove('hidden');
+        document.getElementById('flutterwave-payment-form').classList.remove('hidden');
         document.getElementById('payment-loading').classList.add('hidden');
     }
 }
 
-async function validatePayment() {
-    const otp = document.getElementById('otp-input').value.trim();
-    if (!otp) {
-        showError('otp-errors', 'Please enter the OTP');
+async function submitHostelPaymentReport() {
+    const referenceInput = document.getElementById('merchant-transaction-reference');
+    const transactionReference = referenceInput.value.trim();
+    if (!transactionReference) {
+        showToast('Enter the transaction ID or receipt reference.', 'error');
+        referenceInput.focus();
         return;
     }
 
-    document.getElementById('otp-form').classList.add('hidden');
     document.getElementById('payment-loading').classList.remove('hidden');
-
+    document.getElementById('hostel-payment-form').classList.add('hidden');
     try {
-        const response = await fetch('/api/payments/flutterwave/validate/', {
+        const response = await fetch('/api/payments/hostel-report/', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'X-CSRFToken': getCSRFToken()
+                'X-CSRFToken': getCSRFToken(),
             },
             body: JSON.stringify({
-                tx_ref: currentTxRef,
-                flw_ref: currentFlwRef,
-                otp: otp,
-                payment_method: currentPaymentMethod
-            })
+                booking_id: currentBookingId,
+                payment_method: document.getElementById('merchant-payment-method').textContent,
+                transaction_reference: transactionReference,
+            }),
         });
         const data = await response.json();
-
-        if (data.success) {
-            showToast('Payment successful!', 'success');
-            setTimeout(() => {
-                closePaymentModal();
-                location.reload();
-            }, 1500);
-        } else {
-            showError('otp-errors', data.error || 'Validation failed');
-            document.getElementById('otp-form').classList.remove('hidden');
-            document.getElementById('payment-loading').classList.add('hidden');
-        }
+        if (!response.ok) throw new Error(data.error || 'Could not submit payment report.');
+        showToast('Payment reported. It will be confirmed after admin verification.', 'success');
+        setTimeout(() => {
+            closePaymentModal();
+            location.reload();
+        }, 1200);
     } catch (error) {
-        showError('otp-errors', 'An error occurred. Please try again.');
-        document.getElementById('otp-form').classList.remove('hidden');
+        showToast(error.message || 'Could not submit payment report.', 'error');
+        document.getElementById('hostel-payment-form').classList.remove('hidden');
         document.getElementById('payment-loading').classList.add('hidden');
     }
-}
-
-async function verifyAndReload() {
-    if (!currentTxRef) return;
-
-    try {
-        const response = await fetch('/api/payments/verify/', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-CSRFToken': getCSRFToken()
-            },
-            body: JSON.stringify({
-                payment_intent_id: currentTxRef
-            })
-        });
-        const data = await response.json();
-
-        if (data.paid) {
-            showToast('Payment successful!', 'success');
-            setTimeout(() => {
-                closePaymentModal();
-                location.reload();
-            }, 1500);
-        } else {
-            showToast('Payment not yet confirmed. Please wait...', 'info');
-        }
-    } catch (error) {
-        showToast('Unable to verify payment. Please try again later.', 'error');
-    }
-}
-
-function showError(elementId, message) {
-    const el = document.getElementById(elementId);
-    el.textContent = message;
-    el.classList.remove('hidden');
-}
-
-function redirectToPayment() {
-    const btn = document.getElementById('mm-redirect-btn');
-    btn.disabled = true;
-    btn.textContent = 'Redirecting...';
 }
 
 function cancelBooking(bookingId) {

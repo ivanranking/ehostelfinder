@@ -13,7 +13,8 @@
         </a>
 
         <div class="bg-[var(--card)] rounded-3xl border border-[var(--border)] p-8 sm:p-10">
-            <h1 class="text-3xl font-['Space_Grotesk'] font-bold mb-8">My Profile</h1>
+            <h1 class="text-3xl font-['Space_Grotesk'] font-bold mb-2">Settings / Edit Profile</h1>
+            <p class="text-[var(--muted)] mb-8">Your account details are filled from registration and can be updated here.</p>
 
             {% if messages %}
                 {% for message in messages %}
@@ -41,6 +42,17 @@
                 </div>
             {% endif %}
 
+            {% if form.errors %}
+                <div class="message message-error mb-4">
+                    <p class="font-medium">Please correct the errors below:</p>
+                    {% for field, errors in form.errors.items %}
+                        {% for error in errors %}
+                            <p class="text-sm">{{ error }}</p>
+                        {% endfor %}
+                    {% endfor %}
+                </div>
+            {% endif %}
+
             <form method="POST" enctype="multipart/form-data" class="space-y-5" novalidate>
                 {% csrf_token %}
                 <div class="grid grid-cols-2 gap-4">
@@ -48,26 +60,30 @@
                         <label for="id_first_name" class="block text-sm font-medium mb-2">First Name</label>
                         <input type="text" name="first_name" id="id_first_name" required
                                class="input-field w-full"
-                               value="{{ user.first_name }}">
+                               value="{{ form.first_name.value|default_if_none:user.first_name }}">
+                        {{ form.first_name.errors }}
                     </div>
                     <div>
                         <label for="id_last_name" class="block text-sm font-medium mb-2">Last Name</label>
                         <input type="text" name="last_name" id="id_last_name" required
                                class="input-field w-full"
-                               value="{{ user.last_name }}">
+                               value="{{ form.last_name.value|default_if_none:user.last_name }}">
+                        {{ form.last_name.errors }}
                     </div>
                 </div>
                 <div>
                     <label for="id_email" class="block text-sm font-medium mb-2">Email</label>
                     <input type="email" name="email" id="id_email" required
                            class="input-field w-full"
-                           value="{{ form.email.value|default:user.email }}">
+                           value="{{ form.email.value|default_if_none:user.email }}">
+                    {{ form.email.errors }}
                 </div>
                 <div>
                     <label for="id_phone" class="block text-sm font-medium mb-2">Phone</label>
                     <input type="tel" name="phone" id="id_phone"
                            class="input-field w-full"
                            value="{{ form.phone.value|default:'' }}">
+                    {{ form.phone.errors }}
                 </div>
                 <div>
                     <label for="id_profile_photo" class="block text-sm font-medium mb-2">Profile Photo URL</label>
@@ -75,11 +91,13 @@
                            class="input-field w-full"
                            value="{{ form.profile_photo.value|default:'' }}"
                            placeholder="https://example.com/photo.jpg">
+                    {{ form.profile_photo.errors }}
                 </div>
                 <div>
                     <label for="id_profile_image" class="block text-sm font-medium mb-2">Upload Profile Picture</label>
                     <input type="file" name="profile_image" id="id_profile_image" accept="image/*"
                            class="input-field w-full">
+                    {{ form.profile_image.errors }}
                 </div>
                 <div class="flex gap-4">
                     <button type="submit" class="btn-primary">Save Changes</button>

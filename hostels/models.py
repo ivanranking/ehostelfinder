@@ -106,6 +106,12 @@ class Hostel(models.Model):
     image_url = models.URLField(blank=True, null=True)
     phone = models.CharField(max_length=20, blank=True, null=True)
     email = models.EmailField(blank=True, null=True)
+    mtn_merchant_code = models.CharField(max_length=50, blank=True)
+    airtel_merchant_code = models.CharField(max_length=50, blank=True)
+    payout_bank_name = models.CharField(max_length=100, blank=True)
+    payout_bank_account_name = models.CharField(max_length=255, blank=True)
+    payout_bank_account_number = models.CharField(max_length=50, blank=True)
+    payout_bank_branch = models.CharField(max_length=100, blank=True)
     latitude = models.DecimalField(max_digits=10, decimal_places=8, blank=True, null=True)
     longitude = models.DecimalField(max_digits=11, decimal_places=8, blank=True, null=True)
     check_in_time = models.TimeField(default='14:00:00')
@@ -266,6 +272,8 @@ class PaymentMethod(models.TextChoices):
     CREDIT_CARD = 'Credit Card', 'Credit Card'
     BANK_TRANSFER = 'Bank Transfer', 'Bank Transfer'
     MOBILE_MONEY = 'Mobile Money', 'Mobile Money'
+    MTN_MOMO = 'MTN MoMo', 'MTN MoMo'
+    AIRTEL_MONEY = 'Airtel Money', 'Airtel Money'
     ACCOUNT = 'Account', 'Account'
     USSD = 'USSD', 'USSD'
     ENAIRA = 'Enaira', 'Enaira'

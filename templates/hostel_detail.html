@@ -408,7 +408,7 @@
                         </a>
                     </div>
                     {% endif %}
-                    <form id="bookingForm" class="space-y-4">
+                    <form id="bookingForm" class="space-y-4" data-price-per-semester="{% if rooms|length > 0 %}{{ rooms.0.price_per_semester }}{% endif %}">
                         <input type="hidden" name="room_id" value="{% if rooms|length > 0 %}{{ rooms.0.id }}{% endif %}">
                         <div>
                             <label class="block text-sm font-medium text-[var(--muted)] mb-2">Check-in Date</label>
@@ -420,14 +420,18 @@
                         </div>
                         <div>
                             <label class="block text-sm font-medium text-[var(--muted)] mb-2">Number of Students</label>
-                            <input type="number" name="students" value="1" min="1" required class="input-field" id="students" onchange="updateTotalPrice()">
+                            <input type="number" name="students" value="1" min="1" required class="input-field" id="students">
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-[var(--muted)] mb-2">Number of Semesters</label>
+                            <input type="number" name="semesters" value="1" min="1" required class="input-field" id="semesters" onchange="updateTotalPrice()">
                         </div>
                         <div class="flex items-center gap-2">
                             <input type="checkbox" id="bookTogether" name="book_together" class="w-4 h-4 text-[var(--accent)] bg-[var(--bg)] border-[var(--border)] rounded focus:ring-[var(--accent)]">
                             <label for="bookTogether" class="text-sm text-[var(--muted)] cursor-pointer">Book Together (Split semester cost with roommates)</label>
                         </div>
                         <div id="total-price" class="text-sm text-[var(--muted)] hidden"></div>
-                        <button type="submit" class="btn-primary w-full text-center flex items-center justify-center gap-2">
+                        <button id="bookNowBtn" type="submit" class="btn-primary w-full text-center flex items-center justify-center gap-2">
                             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/>
                             </svg>
@@ -459,7 +463,7 @@
                     <div class="text-center mb-6">
                         <div class="w-16 h-16 rounded-full bg-[var(--accent)]/10 flex items-center justify-center mx-auto mb-4">
                             <svg class="w-8 h-8 text-[var(--accent)]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7v4h4m0 0v4m-4-4Lm9 9l-5 5"/>
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7v4h4m0 0v4m-4-4L9 9l-5 5"/>
                             </svg>
                         </div>
                         <h3 class="text-xl font-['Space_Grotesk'] font-semibold mb-2">Sign In Required</h3>
@@ -735,7 +739,7 @@ function deleteRoomFromDetail(id, roomName) {
     });
 }
 
-document.getElementById('room-form-detail').addEventListener('submit', function(e) {
+document.getElementById('room-form-detail')?.addEventListener('submit', function(e) {
     e.preventDefault();
     const formData = new FormData(this);
     const roomId = this.dataset.roomId;
@@ -835,14 +839,11 @@ function openRoommateFinder(btn) {
 
 // Update total price estimate
 function updateTotalPrice() {
-    const students = document.querySelector('input[name="students"]').value;
+    const semesters = parseInt(document.querySelector('input[name="semesters"]').value, 10) || 1;
+    const rate = parseFloat(document.getElementById('bookingForm').dataset.pricePerSemester) || 0;
     const totalPrice = document.getElementById('total-price');
-    if (students && students > 1) {
-        totalPrice.classList.remove('hidden');
-        totalPrice.textContent = `${students} students selected`;
-    } else {
-        totalPrice.classList.add('hidden');
-    }
+    totalPrice.classList.remove('hidden');
+    totalPrice.textContent = `${semesters} semester${semesters === 1 ? '' : 's'} × UGX ${rate.toLocaleString()} = UGX ${(rate * semesters).toLocaleString()}`;
 }
 
 // Sign-in popup for unauthenticated users
@@ -882,6 +883,8 @@ function openBookingModal(btn) {
     // Update the booking form with the selected room
     const roomInput = document.querySelector('input[name="room_id"]');
     if (roomInput) roomInput.value = roomId;
+    const bookingForm = document.getElementById('bookingForm');
+    if (bookingForm) bookingForm.dataset.pricePerSemester = price;
     
     // Update price display
     const priceEl = document.querySelector('.text-3xl.font-bold');
@@ -938,14 +941,14 @@ function addStudentField() {
         <input type="email" placeholder="Email" class="input-field flex-1 student-email">
     `;
     container.appendChild(div);
+    updateTogetherCost();
 }
 
 function updateTogetherCost() {
     const students = document.querySelectorAll('.student-name').length;
-    const pricePerSemester = parseFloat(document.querySelector('input[name="room_id"]') ? 
-        document.querySelector('.text-3xl.font-bold')?.textContent.match(/[\d,]+/)?.[0]?.replace(/,/g, '') || 0 : 0);
-    const totalCost = students * pricePerSemester;
-    const perStudent = pricePerSemester;
+    const bookingForm = document.getElementById('bookingForm');
+    const totalCost = parseFloat(bookingForm?.dataset.pricePerSemester) || 0;
+    const perStudent = students ? totalCost / students : 0;
     
     const perStudentEl = document.getElementById('per-student-cost');
     const totalCostEl = document.getElementById('total-cost-together');
@@ -1000,6 +1003,7 @@ function confirmBooking() {
         check_in: formData.get('checkIn'),
         check_out: formData.get('checkOut'),
         students: parseInt(formData.get('students')),
+        semesters: parseInt(formData.get('semesters'), 10) || 1,
         special_requests: ''
     };
     
@@ -1044,6 +1048,7 @@ document.addEventListener('DOMContentLoaded', function() {
     // Handle booking form submission
     const bookingForm = document.getElementById('bookingForm');
     if (bookingForm) {
+        updateTotalPrice();
         bookingForm.addEventListener('submit', function(e) {
             e.preventDefault();
             confirmBooking();

@@ -1,8 +1,83 @@
 import os
+import requests
 from typing import Any
 from decimal import Decimal
 
 from django.conf import settings
+
+
+class FlutterwaveAPIError(Exception):
+    pass
+
+
+def _flutterwave_request(path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    if not settings.FLW_SECRET_KEY:
+        raise FlutterwaveAPIError("Flutterwave is not configured. Add FLW_SECRET_KEY.")
+    try:
+        response = requests.request(
+            "POST" if payload is not None else "GET",
+            f"https://api.flutterwave.com/v3/{path}",
+            headers={"Authorization": f"Bearer {settings.FLW_SECRET_KEY}"},
+            json=payload,
+            timeout=15,
+        )
+        response.raise_for_status()
+        result = response.json()
+    except requests.RequestException as error:
+        raise FlutterwaveAPIError("Could not reach Flutterwave. Please try again.") from error
+    except ValueError as error:
+        raise FlutterwaveAPIError("Flutterwave returned an invalid response.") from error
+
+    if not isinstance(result, dict):
+        raise FlutterwaveAPIError("Flutterwave returned an invalid response.")
+    if result.get("status") != "success":
+        raise FlutterwaveAPIError(
+            result.get("message") or "Flutterwave could not process this request."
+        )
+    data = result.get("data") or {}
+    if not isinstance(data, dict):
+        raise FlutterwaveAPIError("Flutterwave returned invalid transaction data.")
+    return data
+
+
+def create_checkout(
+    amount: Decimal,
+    tx_ref: str,
+    customer_email: str,
+    customer_name: str,
+    customer_phone: str,
+    redirect_url: str,
+    booking_reference: str,
+) -> dict[str, str]:
+    customer = {"email": customer_email, "name": customer_name}
+    if customer_phone:
+        customer["phonenumber"] = customer_phone
+    data = _flutterwave_request(
+        "payments",
+        {
+            "tx_ref": tx_ref,
+            "amount": str(amount),
+            "currency": "UGX",
+            "redirect_url": redirect_url,
+            "payment_options": "card,mobilemoneyuganda",
+            "customer": customer,
+            "customizations": {
+                "title": "Hostel booking",
+                "description": f"Payment for booking {booking_reference}",
+            },
+            "meta": {"booking_reference": booking_reference},
+        },
+    )
+    checkout_url = data.get("link")
+    if not checkout_url:
+        raise FlutterwaveAPIError("Flutterwave did not return a checkout link.")
+    return {"checkout_url": checkout_url}
+
+
+def verify_transaction(transaction_id: str) -> dict[str, Any]:
+    if not str(transaction_id).isdigit():
+        raise FlutterwaveAPIError("Invalid Flutterwave transaction ID.")
+    return _flutterwave_request(f"transactions/{transaction_id}/verify")
 
 try:
     from rave_python.rave import Rave

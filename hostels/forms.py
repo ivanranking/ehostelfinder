@@ -23,6 +23,7 @@ class HostelForm(forms.ModelForm):
 class UserRegistrationForm(forms.ModelForm):
     password = forms.CharField(widget=forms.PasswordInput, label="Password")
     confirm_password = forms.CharField(widget=forms.PasswordInput, label="Confirm Password")
+    phone = forms.CharField(max_length=20, required=False, label="Phone")
     terms = forms.BooleanField(required=True, label="I agree to the Terms of Service and Privacy Policy")
     
     class Meta:
@@ -55,6 +56,7 @@ class UserRegistrationForm(forms.ModelForm):
                 defaults={
                     'full_name': f"{user.first_name} {user.last_name}".strip(),
                     'email': user.email,
+                    'phone': self.cleaned_data.get('phone', ''),
                     'role': 'customer'
                 }
             )
@@ -90,15 +92,40 @@ class ResetPasswordForm(forms.Form):
 
 class ProfileUpdateForm(forms.ModelForm):
     profile_image = forms.ImageField(required=False, label='Profile Picture')
+    first_name = forms.CharField(max_length=100)
+    last_name = forms.CharField(max_length=100)
+    email = forms.EmailField()
 
     class Meta:
         model = Profile
-        fields = ['full_name', 'email', 'phone', 'profile_photo', 'profile_image']
-    
+        fields = ['phone', 'profile_photo', 'profile_image']
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance and self.instance.pk:
+            self.fields['first_name'].initial = self.instance.user.first_name
+            self.fields['last_name'].initial = self.instance.user.last_name
+            self.fields['email'].initial = self.instance.user.email
+
+    def clean_email(self):
+        email = self.cleaned_data['email']
+        existing_users = User.objects.filter(email__iexact=email)
+        if self.instance and self.instance.pk:
+            existing_users = existing_users.exclude(pk=self.instance.user_id)
+        if existing_users.exists():
+            raise forms.ValidationError("An account with this email address already exists.")
+        return email
+
     def save(self, commit=True):
         profile = super().save(commit=False)
-        profile.email = profile.user.email
+        user = profile.user
+        user.first_name = self.cleaned_data['first_name']
+        user.last_name = self.cleaned_data['last_name']
+        user.email = self.cleaned_data['email']
+        profile.full_name = f"{user.first_name} {user.last_name}".strip()
+        profile.email = user.email
         if commit:
+            user.save(update_fields=['first_name', 'last_name', 'email'])
             profile.save()
         return profile
 
@@ -135,6 +162,12 @@ class HostelUploadForm(forms.Form):
     rating = forms.DecimalField(required=False, min_value=0, max_value=5)
     amenities = forms.CharField(required=False)
     image_url = forms.URLField(required=False)
+    mtn_merchant_code = forms.CharField(max_length=50, required=False)
+    airtel_merchant_code = forms.CharField(max_length=50, required=False)
+    payout_bank_name = forms.CharField(max_length=100, required=False)
+    payout_bank_account_name = forms.CharField(max_length=255, required=False)
+    payout_bank_account_number = forms.CharField(max_length=50, required=False)
+    payout_bank_branch = forms.CharField(max_length=100, required=False)
     image_urls = forms.CharField(
         required=False,
         widget=forms.Textarea(attrs={'rows': 3, 'placeholder': 'Enter up to 9 image URLs, one per line'}),

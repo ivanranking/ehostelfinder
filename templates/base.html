@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="{% static 'images/favicon.jpg' %}" type="image/jpeg">
     <title>{% block title %}Hostel - Find Your Perfect Hostel{% endblock %}</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="{% static 'css/tailwind.css' %}">
     <script src="https://js.stripe.com/v3/"></script>
     <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -355,7 +355,7 @@
                             <div class="absolute right-0 mt-2 w-56 rounded-lg border border-[var(--border)] bg-[var(--card)] p-2 shadow-xl">
                                 <a href="/my-bookings/" class="block rounded px-3 py-2 text-sm text-[var(--fg)] hover:bg-[var(--bg-elevated)]">My Bookings</a>
                                 <a href="/favorites/" class="block rounded px-3 py-2 text-sm text-[var(--fg)] hover:bg-[var(--bg-elevated)]">Favorites</a>
-                                <a href="/profile/" class="block rounded px-3 py-2 text-sm text-[var(--fg)] hover:bg-[var(--bg-elevated)]">Profile</a>
+                                <a href="/profile/" class="block rounded px-3 py-2 text-sm text-[var(--fg)] hover:bg-[var(--bg-elevated)]">Settings / Edit profile</a>
                                 {% if user.profile.role == 'admin' %}
                                 <div class="my-1 border-t border-[var(--border)]"></div>
                                 <a href="/admin/hostels/upload/" class="block rounded px-3 py-2 text-sm text-[var(--accent)] hover:bg-[var(--bg-elevated)]">Upload Hostel</a>
@@ -404,7 +404,7 @@
                             <a href="/notifications/" class="block py-2 text-[var(--muted)] hover:text-[var(--fg)] transition-colors">Notifications</a>
                             <a href="/my-bookings/" class="block py-2 text-[var(--muted)] hover:text-[var(--fg)] transition-colors">My Bookings</a>
                             <a href="/favorites/" class="block py-2 text-[var(--muted)] hover:text-[var(--fg)] transition-colors">Favorites</a>
-                            <a href="/profile/" class="block py-2 text-[var(--muted)] hover:text-[var(--fg)] transition-colors">Profile</a>
+                            <a href="/profile/" class="block py-2 text-[var(--muted)] hover:text-[var(--fg)] transition-colors">Settings / Edit profile</a>
 {% if user.profile.role == 'admin' %}
                              <a href="/admin/hostels/upload/" class="block py-2 text-[var(--accent)] hover:text-[var(--accent-hover)] transition-colors">Upload Hostel</a>
                              <a href="/admin/managers/" class="block py-2 text-[var(--accent)] hover:text-[var(--accent-hover)] transition-colors">Assign Managers</a>

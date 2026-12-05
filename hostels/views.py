@@ -5,12 +5,13 @@ from django.http import Http404, JsonResponse
 from django.views.decorators.http import require_http_methods
 from django.views.decorators.csrf import csrf_exempt
 from django.contrib import messages
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Avg, Q
 from django.core.paginator import Paginator
 from django.utils import timezone
 from django.contrib.auth.decorators import login_required
 import json, os, urllib.request, urllib.error, uuid
+import logging
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 from .forms import UserRegistrationForm, UserLoginForm, ForgotPasswordForm, ResetPasswordForm, ProfileUpdateForm, HostelUploadForm
@@ -18,6 +19,8 @@ from .models import Hostel, User, ContactMessage, Profile, Room, Booking, Review
 from .local_ai import get_local_ai_response
 from .email_utils import send_booking_receipt
 from . import stripe_service
+
+logger = logging.getLogger(__name__)
 
 KAMPALA_AREA_UNIVERSITIES = ["Makerere University", "Makerere University Business School", "Kyambogo University", "Kampala International University", "Uganda Christian University", "Ndejje University", "Bugema University", "Cavendish University Uganda", "St. Lawrence University Uganda", "Mutesa I Royal University"]
 
@@ -211,28 +214,24 @@ def hostel_detail(request, id):
         # Build room numbers list
         room_numbers = [r.room_number for r in all_rooms]
 
-        # Build floors data for the Building Overview section
-        floors_data = []
-        floor_numbers = all_rooms.values_list('floor', flat=True).distinct().order_by('floor')
-        for floor_num in floor_numbers:
-            if floor_num is None: continue
-            floor_rooms = all_rooms.filter(floor=floor_num)
-            floor_rooms_data = []
-            for r in floor_rooms:
-                floor_rooms_data.append({
-                    "id": str(r.id),
-                    "room_number": r.room_number,
-                    "room_name": r.room_name,
-                    "room_type": r.room_type,
-                    "status": r.status,
-                    "is_available": r.is_available,
-                    "capacity": r.capacity,
-                    "price_per_semester": str(r.price_per_semester),
-                })
-            floors_data.append({
-                "floor_number": floor_num,
-                "rooms": floor_rooms_data,
+        # Match the room cards' default floor for legacy rows with no floor set.
+        floors_by_number = {}
+        for room in all_rooms:
+            floor_number = room.floor or 1
+            floors_by_number.setdefault(floor_number, []).append({
+                "id": str(room.id),
+                "room_number": room.room_number,
+                "room_name": room.room_name,
+                "room_type": room.room_type,
+                "status": room.status,
+                "is_available": room.is_available,
+                "capacity": room.capacity,
+                "price_per_semester": str(room.price_per_semester),
             })
+        floors_data = [
+            {"floor_number": floor_number, "rooms": floor_rooms}
+            for floor_number, floor_rooms in sorted(floors_by_number.items())
+        ]
 
         rooms_data = []
         for r in available_rooms:
@@ -431,8 +430,9 @@ def create_booking(request):
         check_in = datetime.strptime(data.get("check_in"), "%Y-%m-%d").date()
         check_out = datetime.strptime(data.get("check_out"), "%Y-%m-%d").date()
         students = int(data.get("students", 1))
-        semesters = (check_out - check_in).days
-        if semesters <= 0: return JsonResponse({"error": "Invalid date range"}, status=400)
+        semesters = int(data.get("semesters") or 1)
+        if check_out <= check_in: return JsonResponse({"error": "Invalid date range"}, status=400)
+        if semesters < 1: return JsonResponse({"error": "Choose at least one semester"}, status=400)
         total_price = room.price_per_semester * semesters
         booking = Booking.objects.create(hostel_id=room.hostel_id, room=room, customer_id=request.user.id, check_in=check_in, check_out=check_out, students=students, semesters=semesters, total_price=total_price, special_requests=data.get("special_requests", ""), booking_status="Pending", payment_status="Pending")
         Notification.objects.create(user=request.user, title="Booking Created", message=f"Booking at {room.hostel.name} (Ref: {booking.booking_reference}) created.")
@@ -861,6 +861,9 @@ def manager_add_occupancy(request):
         students = max(1, int(data.get("students") or 1))
         if students > room.capacity:
             return JsonResponse({"error": f"This room has capacity for {room.capacity} student(s)"}, status=400)
+        semesters = int(data.get("semesters") or 1)
+        if semesters < 1:
+            return JsonResponse({"error": "Choose at least one semester"}, status=400)
 
         booking_status = data.get("booking_status") or "Confirmed"
         if booking_status not in dict(BookingStatus.choices):
@@ -903,8 +906,8 @@ def manager_add_occupancy(request):
                 check_in=check_in,
                 check_out=check_out,
                 students=students,
-                semesters=max(1, int(data.get("semesters") or 1)),
-                total_price=data.get("total_price") or room.price_per_semester * students,
+                semesters=semesters,
+                total_price=room.price_per_semester * semesters,
                 booking_status=booking_status,
                 payment_status=data.get("payment_status") or "Pending",
                 special_requests=data.get("special_requests") or "",
@@ -1047,6 +1050,12 @@ def hostel_upload(request):
                 price=form.cleaned_data["price_single"] or 0, rating=form.cleaned_data["rating"] or 0,
                 amenities=[item.strip() for item in form.cleaned_data["amenities"].split(",") if item.strip()],
                 image_url=form.cleaned_data["image_url"] or "",
+                mtn_merchant_code=form.cleaned_data["mtn_merchant_code"],
+                airtel_merchant_code=form.cleaned_data["airtel_merchant_code"],
+                payout_bank_name=form.cleaned_data["payout_bank_name"],
+                payout_bank_account_name=form.cleaned_data["payout_bank_account_name"],
+                payout_bank_account_number=form.cleaned_data["payout_bank_account_number"],
+                payout_bank_branch=form.cleaned_data["payout_bank_branch"],
                 total_floors=max(1, int(request.POST.get("floor_count") or 1)),
             )
             image_urls = []
@@ -1209,18 +1218,31 @@ def reset_password(request, token):
 @login_required
 def profile(request):
     user = request.user
-    profile_obj = getattr(user, "profile", None)
+    profile_obj, _ = Profile.objects.get_or_create(
+        user=user,
+        defaults={
+            "full_name": user.get_full_name().strip(),
+            "email": user.email,
+            "role": "customer",
+        },
+    )
+    initial = {
+        "first_name": user.first_name,
+        "last_name": user.last_name,
+        "email": user.email,
+        "phone": profile_obj.phone or "",
+        "profile_photo": profile_obj.profile_photo or "",
+    }
     if request.method == "POST":
-        form = ProfileUpdateForm(request.POST, request.FILES, instance=profile_obj)
+        form = ProfileUpdateForm(
+            request.POST, request.FILES, instance=profile_obj, initial=initial
+        )
         if form.is_valid():
             form.save()
-            user.first_name = request.POST.get("first_name", user.first_name)
-            user.last_name = request.POST.get("last_name", user.last_name)
-            user.save(update_fields=["first_name", "last_name"])
             messages.success(request, "Profile updated successfully")
             return redirect("profile")
     else:
-        form = ProfileUpdateForm(instance=profile_obj)
+        form = ProfileUpdateForm(instance=profile_obj, initial=initial)
     return render(request, "profile.html", {"form": form, "profile": profile_obj, "user": user})
 
 
@@ -1320,7 +1342,7 @@ def process_payment(request):
         booking = get_object_or_404(Booking, id=data.get("booking_id"), customer=request.user)
         payment_method = data.get("payment_method", "Mobile Money")
         if payment_method != 'Cash':
-            return JsonResponse({"error": "This payment method is not currently available. Use Stripe checkout or choose cash on arrival."}, status=400)
+            return JsonResponse({"error": "Use Flutterwave checkout or choose cash on arrival."}, status=400)
         if booking.payment_status == 'Paid':
             return JsonResponse({"error": "This booking is already paid."}, status=409)
         payment = Payment.objects.filter(booking=booking, payment_method='Cash', payment_status='Pending').first()
@@ -1345,22 +1367,255 @@ def process_payment(request):
     except Exception as e: return JsonResponse({"error": str(e)}, status=400)
 
 
-@csrf_exempt
+@login_required
 @require_http_methods(["POST"])
+def submit_hostel_payment_report(request):
+    try:
+        data = json.loads(request.body)
+        if not isinstance(data, dict):
+            return JsonResponse({"error": "Invalid payment report."}, status=400)
+
+        booking = get_object_or_404(
+            Booking.objects.select_related("hostel"),
+            id=data.get("booking_id"),
+            customer=request.user,
+        )
+        payment_method = str(data.get("payment_method", "")).strip()
+        transaction_reference = str(data.get("transaction_reference", "")).strip()
+        if payment_method not in ("MTN MoMo", "Airtel Money", "Bank Transfer"):
+            return JsonResponse({"error": "Choose a supported hostel payment method."}, status=400)
+        if not transaction_reference or len(transaction_reference) > 100:
+            return JsonResponse({"error": "Enter a valid payment transaction reference."}, status=400)
+        if booking.total_price <= 0:
+            return JsonResponse({"error": "This booking has an invalid payment amount."}, status=400)
+        if payment_method == "MTN MoMo" and not booking.hostel.mtn_merchant_code:
+            return JsonResponse({"error": "This hostel has not configured an MTN merchant code."}, status=400)
+        if payment_method == "Airtel Money" and not booking.hostel.airtel_merchant_code:
+            return JsonResponse({"error": "This hostel has not configured an Airtel merchant code."}, status=400)
+        if payment_method == "Bank Transfer" and not (
+            booking.hostel.payout_bank_name
+            and booking.hostel.payout_bank_account_name
+            and booking.hostel.payout_bank_account_number
+        ):
+            return JsonResponse({"error": "This hostel has not configured complete bank details."}, status=400)
+        if booking.payment_status == "Paid":
+            return JsonResponse({"error": "This booking is already paid."}, status=409)
+        if booking.booking_status not in ("Pending", "Confirmed"):
+            return JsonResponse({"error": "This booking cannot accept a payment report."}, status=409)
+
+        existing_reference = Payment.objects.filter(
+            transaction_reference=transaction_reference
+        ).first()
+        if existing_reference:
+            if (
+                existing_reference.booking_id == booking.id
+                and existing_reference.payment_method == payment_method
+                and existing_reference.payment_status == "Pending"
+            ):
+                return JsonResponse({
+                    "success": True,
+                    "payment_id": str(existing_reference.id),
+                    "payment_status": existing_reference.payment_status,
+                }, status=200)
+            return JsonResponse({"error": "That transaction reference has already been reported."}, status=409)
+
+        pending_report = Payment.objects.filter(
+            booking=booking,
+            payment_status="Pending",
+            payment_method__in=("MTN MoMo", "Airtel Money", "Bank Transfer"),
+        ).first()
+        if pending_report:
+            return JsonResponse({
+                "error": "A payment report is already awaiting review for this booking."
+            }, status=409)
+
+        try:
+            payment = Payment.objects.create(
+                booking=booking,
+                amount=booking.total_price,
+                payment_method=payment_method,
+                payment_status="Pending",
+                transaction_reference=transaction_reference,
+            )
+        except IntegrityError:
+            return JsonResponse({"error": "That transaction reference has already been reported."}, status=409)
+
+        return JsonResponse({
+            "success": True,
+            "payment_id": str(payment.id),
+            "payment_status": payment.payment_status,
+        }, status=201)
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON request."}, status=400)
+
+
+@require_http_methods(["POST"])
+@login_required
 def verify_payment(request):
-    return JsonResponse({"success": False, "paid": False, "error": "Payments must be verified by the provider webhook."}, status=400)
+    from .flutterwave_service import FlutterwaveAPIError, verify_transaction
+
+    try:
+        data = json.loads(request.body)
+        if not isinstance(data, dict):
+            return JsonResponse({"success": False, "error": "Invalid JSON request."}, status=400)
+        transaction_id = data.get("transaction_id")
+        tx_ref = data.get("tx_ref")
+        if not transaction_id or not isinstance(tx_ref, str) or not tx_ref:
+            return JsonResponse({"success": False, "error": "transaction_id and tx_ref are required."}, status=400)
+        payment = Payment.objects.select_related("booking").filter(
+            transaction_reference=tx_ref,
+            booking__customer=request.user,
+            payment_method="Mobile Money",
+            flutterwave_method="hosted_checkout",
+        ).first()
+        if not payment:
+            return JsonResponse({"success": False, "error": "Payment was not found."}, status=404)
+        verified = verify_transaction(transaction_id)
+        if not _confirm_flutterwave_payment(payment, verified, transaction_id):
+            return JsonResponse({"success": False, "paid": False, "error": "Payment could not be verified."}, status=400)
+        return JsonResponse({"success": True, "paid": True})
+    except json.JSONDecodeError:
+        return JsonResponse({"success": False, "error": "Invalid JSON request."}, status=400)
+    except FlutterwaveAPIError as error:
+        return JsonResponse({"success": False, "error": str(error)}, status=502)
 
 
 @csrf_exempt
 @require_http_methods(["POST"])
 def flutterwave_validate_payment(request):
-    return JsonResponse({"success": False, "error": "Flutterwave payments are not currently enabled."}, status=503)
+    return JsonResponse({"success": False, "error": "OTP validation is handled on Flutterwave's hosted checkout."}, status=410)
 
 
 @csrf_exempt
 @require_http_methods(["POST"])
 def flutterwave_webhook(request):
-    return JsonResponse({"error": "Flutterwave payments are not currently enabled."}, status=503)
+    from .flutterwave_service import FlutterwaveAPIError, verify_transaction
+
+    secret_hash = settings.FLW_SECRET_HASH
+    if not secret_hash:
+        return JsonResponse({"error": "Flutterwave webhook is not configured."}, status=503)
+    import hmac
+    if not hmac.compare_digest(request.headers.get("verif-hash", ""), secret_hash):
+        return JsonResponse({"error": "Invalid webhook signature."}, status=401)
+
+    try:
+        event = json.loads(request.body)
+        if not isinstance(event, dict) or not isinstance(event.get("data"), dict):
+            return JsonResponse({"error": "Invalid webhook payload."}, status=400)
+        transaction_id = event.get("data", {}).get("id")
+        tx_ref = event.get("data", {}).get("tx_ref")
+        if not transaction_id or not isinstance(tx_ref, str) or not tx_ref:
+            return JsonResponse({"error": "Webhook transaction details are missing."}, status=400)
+        payment = Payment.objects.select_related("booking", "booking__customer").filter(
+            transaction_reference=tx_ref,
+            payment_method="Mobile Money",
+            flutterwave_method="hosted_checkout",
+        ).first()
+        if not payment:
+            return JsonResponse({"error": "Payment reference was not found."}, status=404)
+        verified = verify_transaction(transaction_id)
+        if verified.get("status") != "successful":
+            return JsonResponse({"status": "received"})
+        if not _confirm_flutterwave_payment(payment, verified, transaction_id):
+            return JsonResponse({"error": "Payment verification failed."}, status=400)
+        return JsonResponse({"status": "received"})
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON request."}, status=400)
+    except FlutterwaveAPIError as error:
+        return JsonResponse({"error": str(error)}, status=502)
+
+
+@login_required
+@require_http_methods(["POST"])
+def create_flutterwave_checkout_session(request):
+    from .flutterwave_service import FlutterwaveAPIError, create_checkout
+
+    payment = None
+    try:
+        data = json.loads(request.body)
+        if not isinstance(data, dict):
+            return JsonResponse({"error": "Invalid JSON request."}, status=400)
+        booking_id = data.get("booking_id")
+        if not booking_id:
+            return JsonResponse({"error": "booking_id is required."}, status=400)
+        booking = get_object_or_404(
+            Booking.objects.select_related("customer", "room", "hostel"),
+            id=booking_id,
+            customer=request.user,
+        )
+        if booking.payment_status == "Paid":
+            return JsonResponse({"error": "This booking is already paid."}, status=409)
+        if booking.booking_status not in ("Pending", "Confirmed"):
+            return JsonResponse({"error": "This booking cannot be paid in its current state."}, status=409)
+        if not booking.total_price or booking.total_price <= 0:
+            return JsonResponse({"error": "This booking has an invalid payment amount."}, status=400)
+        payment = Payment.objects.create(
+            booking=booking,
+            amount=booking.total_price,
+            payment_method="Mobile Money",
+            payment_status="Pending",
+            transaction_reference=f"FLW-{uuid.uuid4().hex.upper()}",
+            flutterwave_method="hosted_checkout",
+        )
+        result = create_checkout(
+            amount=payment.amount,
+            tx_ref=payment.transaction_reference,
+            customer_email=request.user.email,
+            customer_name=request.user.get_full_name(),
+            customer_phone=getattr(getattr(request.user, "profile", None), "phone", "") or "",
+            redirect_url=request.build_absolute_uri(
+                f"/payments/success/?booking_id={booking.id}"
+            ),
+            booking_reference=booking.booking_reference,
+        )
+        return JsonResponse({"checkout_url": result["checkout_url"]})
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON request."}, status=400)
+    except FlutterwaveAPIError as error:
+        if payment is not None:
+            payment.payment_status = "Failed"
+            payment.save(update_fields=["payment_status"])
+        return JsonResponse({"error": str(error)}, status=502)
+
+
+def _confirm_flutterwave_payment(payment, verified_data, transaction_id=None):
+    booking = payment.booking
+    try:
+        verified_amount = Decimal(str(verified_data.get("amount", "0")))
+    except (InvalidOperation, TypeError, ValueError):
+        return False
+    if (
+        verified_data.get("status") != "successful"
+        or (
+            transaction_id is not None
+            and str(verified_data.get("id")) != str(transaction_id)
+        )
+        or verified_data.get("tx_ref") != payment.transaction_reference
+        or verified_data.get("currency") != "UGX"
+        or verified_amount != payment.amount
+    ):
+        return False
+
+    with transaction.atomic():
+        payment = Payment.objects.select_for_update().select_related("booking").get(pk=payment.pk)
+        booking = Booking.objects.select_for_update().get(pk=payment.booking_id)
+        if payment.payment_status == "Paid":
+            return True
+        if booking.booking_status not in ("Pending", "Confirmed"):
+            return False
+        payment.payment_status = "Paid"
+        payment.flw_ref = str(verified_data.get("flw_ref", verified_data.get("id", "")))
+        payment.paid_at = timezone.now()
+        payment.save(update_fields=["payment_status", "flw_ref", "paid_at"])
+        booking.payment_status = "Paid"
+        if booking.booking_status == "Pending":
+            booking.booking_status = "Confirmed"
+        booking.save(update_fields=["payment_status", "booking_status"])
+    try:
+        send_booking_receipt(booking, None)
+    except Exception:
+        logger.exception("Could not send booking receipt for %s", booking.booking_reference)
+    return True
 
 
 @login_required
@@ -1452,6 +1707,25 @@ def payment_success(request):
     booking = None
     if booking_id:
         booking = Booking.objects.filter(id=booking_id, customer=request.user).first()
+    transaction_id = request.GET.get("transaction_id")
+    tx_ref = request.GET.get("tx_ref")
+    if booking and transaction_id and tx_ref:
+        from .flutterwave_service import FlutterwaveAPIError, verify_transaction
+
+        payment = Payment.objects.filter(
+            booking=booking,
+            transaction_reference=tx_ref,
+            payment_method="Mobile Money",
+            flutterwave_method="hosted_checkout",
+        ).first()
+        if payment:
+            try:
+                _confirm_flutterwave_payment(
+                    payment, verify_transaction(transaction_id), transaction_id
+                )
+                booking.refresh_from_db()
+            except FlutterwaveAPIError as error:
+                messages.error(request, f"We could not verify your payment yet: {error}")
     return render(request, "payment_success.html", {"booking": booking, "payment_confirmed": bool(booking and booking.payment_status == 'Paid')})
 
 

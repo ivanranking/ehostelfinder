@@ -89,7 +89,7 @@ def get_local_ai_response(question: str) -> str:
     
     # Default response for unmatched questions
     default_responses = [
-        "That's a great question! Here's what I can help with:",
+        "That's a great question! I can help with general hostel questions, including:",
         "",
         "Popular topics I can assist with:",
         "🏠 **Amenities** - What facilities are available",

@@ -1,8 +1,12 @@
 import secrets
+import logging
 from datetime import timedelta
+from django.conf import settings
 from django.core.mail import EmailMessage
 from django.template.loader import render_to_string
 from django.utils import timezone
+
+logger = logging.getLogger(__name__)
 
 
 def send_email_confirmation(user, request=None):
@@ -65,20 +69,32 @@ def send_booking_receipt(booking, request=None):
     else:
         site_url = 'http://localhost:8000'
 
-    subject = f"Booking Confirmation - {booking.booking_reference}"
+    payment = booking.payments.filter(payment_status='Paid').order_by('-paid_at', '-created_at').first()
+    subject = (
+        f"Payment Receipt - {booking.booking_reference}"
+        if payment else f"Booking Confirmation - {booking.booking_reference}"
+    )
     message = render_to_string('emails/booking_receipt.html', {
         'booking': booking,
+        'payment': payment,
         'site_url': site_url.rstrip('/'),
     })
 
     email = EmailMessage(
         subject=subject,
         body=message,
-        from_email='noreply@ehostelfinder.com',
+        from_email=settings.DEFAULT_FROM_EMAIL,
         to=[booking.customer.email],
     )
     email.content_subtype = 'html'
-    email.send(fail_silently=True)
+    try:
+        sent_count = email.send(fail_silently=False)
+        if sent_count != 1:
+            raise RuntimeError(f"Payment receipt was not sent to {booking.customer.email}.")
+        return sent_count
+    except Exception:
+        logger.exception("Could not send booking/payment email to %s", booking.customer.email)
+        raise
 
 
 def send_password_reset_email(user, request):
