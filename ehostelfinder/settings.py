@@ -28,7 +28,8 @@ load_dotenv()
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.getenv('DEBUG', 'False').strip().lower() in {'true', '1', 'yes'}
+DEBUG_DEFAULT = 'False' if os.getenv('RENDER_EXTERNAL_HOSTNAME') else 'True'
+DEBUG = os.getenv('DEBUG', DEBUG_DEFAULT).strip().lower() in {'true', '1', 'yes'}
 SECRET_KEY = os.getenv('SECRET_KEY', '').strip()
 if not SECRET_KEY:
     if not DEBUG:
